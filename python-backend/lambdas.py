@@ -45,11 +45,17 @@ FUNCTIONS = {
     'corrections': {
         'routes': ['POST /correctanswer'],
         'description': 'answer and question corrections',
-        'aws': ['dynamodb', 'secrets'],
+        'aws': ['dynamodb', 'secrets', 's3'],  # s3: question-paper schema files (QpSchemaPolicy)
         'tables': WORKFLOW_TABLES,
         'secrets': ['jwt'],
         'memory': 512,
         'timeout': 29,
+        'env': {
+            'UPLOAD_LAYOUT': '!Ref UploadLayout',
+            'PIPELINE_BUCKET': '!Ref PipelineBucketName',
+            'PIPELINE_ROOT': '!Ref PipelineRoot',
+        },
+        'qp_schema_writer': True,
     },
     'marks': {
         'routes': ['POST /updatedb'],
@@ -63,7 +69,7 @@ FUNCTIONS = {
     'workflow': {
         'routes': ['POST /workflow'],
         'description': 'assignments, rubric, grading runs, publishing, assistant, student screens',
-        'aws': ['dynamodb', 'secrets', 'lambda', 'ses', 'sns'],
+        'aws': ['dynamodb', 'secrets', 'lambda', 'ses', 'sns', 's3'],  # s3: question-paper schema files
         'tables': WORKFLOW_TABLES,
         'secrets': ['jwt', 'gemini'],
         # Gemini (google-genai) comes from the pipeline layer; deps is pinned to the same boto3/PyYAML.
@@ -76,7 +82,11 @@ FUNCTIONS = {
         'env': {
             'GEMINI_API_KEY_ARN': '!Ref GeminiSecretArn',
             'GEMINI_API_KEY': '!Ref GeminiApiKey',
+            'UPLOAD_LAYOUT': '!Ref UploadLayout',
+            'PIPELINE_BUCKET': '!Ref PipelineBucketName',
+            'PIPELINE_ROOT': '!Ref PipelineRoot',
         },
+        'qp_schema_writer': True,
     },
     'admin': {
         'routes': ['POST /admin'],
@@ -151,9 +161,9 @@ FUNCTIONS = {
     'jsonifier': {
         'kind': 'worker',
         'routes': [],
-        'description': 'grading pipeline: answer-sheet PDF to JSON in the question paper schema (SQS)',
-        'aws': ['secrets', 's3'],
-        'tables': [],
+        'description': 'grading pipeline: answer-sheet PDF to JSON in the question paper schema, and question-paper PDF to questions (SQS)',
+        'aws': ['dynamodb', 'secrets', 's3'],
+        'tables': ['GradeAnt_Assignments'],  # question-paper parse state (gradeant_common/assignments.py)
         'secrets': ['gemini'],
         'layers': ['pipeline-deps', 'common'],
         'memory': 2048,  # PyMuPDF + whole PDFs in memory
@@ -163,7 +173,13 @@ FUNCTIONS = {
             'PIPELINE_ROOT': '!Ref PipelineRoot',
             'GEMINI_API_KEY_ARN': '!Ref GeminiSecretArn',
             'GEMINI_API_KEY': '!Ref GeminiApiKey',
+            # database: supabase → the two QP parse functions (backend/sql/004) via PostgREST
+            'DATABASE_PROVIDER': '!Ref DatabaseProvider',
+            'SUPABASE_URL': '!Ref SupabaseUrl',
+            'SUPABASE_SERVICE_ROLE_KEY': '!Ref SupabaseServiceRoleKey',
+            'QP_PARSE_MAX_ATTEMPTS': "'2'",
         },
+        'database_switch': True,  # DynamoDB permission only while DatabaseProvider is not supabase
         's3_bucket_param': True,
         'queue_param': 'JsonifierQueueArn',
     },

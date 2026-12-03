@@ -88,7 +88,7 @@ Parameters:
     Type: String
     Default: ''
     AllowedValues: ['', dynamodb, supabase]
-    Description: 'Grading table for the grader: dynamodb or supabase. Empty = follow config/app.yaml (deployment: aws | hybrid).'
+    Description: 'Database for the pipeline workers (grading rows, question-paper parse state): dynamodb or supabase. Empty = follow config/app.yaml (deployment: aws | hybrid).'
   SupabaseUrl:
     Type: String
     Default: ''
@@ -97,7 +97,7 @@ Parameters:
     Type: String
     Default: ''
     NoEcho: true
-    Description: 'Supabase service-role key (database: supabase); its grants are limited by backend/sql/003_supabase_access.sql.'
+    Description: 'Supabase service-role key (database: supabase); its grants are limited by backend/sql/003_supabase_access.sql and 005_qp_parse_access.sql.'
   GradeOnUpload:
     Type: String
     Default: 'true'
@@ -335,6 +335,11 @@ Resources:
       Layers:
         - !Ref DepsLayer
         - !Ref CommonLayer
+      Environment:
+        Variables:
+          UPLOAD_LAYOUT: !Ref UploadLayout
+          PIPELINE_BUCKET: !Ref PipelineBucketName
+          PIPELINE_ROOT: !Ref PipelineRoot
       LoggingConfig:
         LogGroup: !Ref CorrectionsLogs
       Policies:
@@ -406,6 +411,9 @@ Resources:
         Variables:
           GEMINI_API_KEY_ARN: !Ref GeminiSecretArn
           GEMINI_API_KEY: !Ref GeminiApiKey
+          UPLOAD_LAYOUT: !Ref UploadLayout
+          PIPELINE_BUCKET: !Ref PipelineBucketName
+          PIPELINE_ROOT: !Ref PipelineRoot
       LoggingConfig:
         LogGroup: !Ref WorkflowLogs
       Policies:
@@ -590,7 +598,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: gradeant-jsonifier
-      Description: 'worker (grading pipeline: answer-sheet PDF to JSON in the question paper schema (SQS))'
+      Description: 'worker (grading pipeline: answer-sheet PDF to JSON in the question paper schema, and question-paper PDF to questions (SQS))'
       CodeUri: ../dist/gradeant-jsonifier.zip
       Handler: jsonifier.lambda_handler
       MemorySize: 2048
@@ -604,8 +612,23 @@ Resources:
           PIPELINE_ROOT: !Ref PipelineRoot
           GEMINI_API_KEY_ARN: !Ref GeminiSecretArn
           GEMINI_API_KEY: !Ref GeminiApiKey
+          DATABASE_PROVIDER: !Ref DatabaseProvider
+          SUPABASE_URL: !Ref SupabaseUrl
+          SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
+          QP_PARSE_MAX_ATTEMPTS: '2'
       LoggingConfig:
         LogGroup: !Ref JsonifierLogs
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - !If
+              - UsesDynamoDB
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan]
+                Resource:
+                  - !Sub arn:aws:dynamodb:${DataRegion}:${AWS::AccountId}:table/GradeAnt_Assignments
+                  - !Sub arn:aws:dynamodb:${DataRegion}:${AWS::AccountId}:table/GradeAnt_Assignments/index/*
+              - !Ref AWS::NoValue
 
   # ---- Optional permissions: each exists only when its setting is filled in ----
   EmailPolicy:
@@ -662,6 +685,27 @@ Resources:
           - Effect: Allow
             Action: [s3:PutObject, s3:GetObject]
             Resource: !Sub arn:aws:s3:::${UploadBucketName}/*
+
+  QpSchemaPolicy:
+    Type: AWS::IAM::Policy
+    Condition: HasPipeline
+    Properties:
+      PolicyName: qp-schema-files
+      Roles: [!Ref CorrectionsFunctionRole, !Ref WorkflowFunctionRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [s3:PutObject, s3:GetObject]
+            Resource:
+              - !Sub arn:aws:s3:::${PipelineBucketName}/${PipelineRoot}/teachers/QP_Rubric/*
+              - !Sub arn:aws:s3:::${PipelineBucketName}/${PipelineRoot}/teachers/QPRubricWithAnswers/*
+          - Effect: Allow  # lets a missing key answer 404 instead of 403
+            Action: s3:ListBucket
+            Resource: !Sub arn:aws:s3:::${PipelineBucketName}
+            Condition:
+              StringLike:
+                s3:prefix: !Sub ${PipelineRoot}/teachers/*
 
   PipelinePolicy:
     Type: AWS::IAM::Policy

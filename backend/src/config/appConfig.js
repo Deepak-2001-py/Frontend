@@ -36,7 +36,7 @@ export const SUPPORTED = {
   workflow: {
     ...Object.fromEntries(
       [
-        'listAssignments', 'getAssignment', 'createAssignment', 'getParsedQuestions', 'confirmQuestions',
+        'listAssignments', 'getAssignment', 'createAssignment', 'getParsedQuestions', 'markQpUploaded', 'reparseQuestionPaper', 'confirmQuestions',
         'setGradingMethod', 'getRubric', 'approveRubric', 'startGrading', 'getGradingRun', 'listSubmissions',
         'listFlagged', 'acceptFlagged', 'publishGrades', 'remindStudent', 'askAssistant', 'getGradingQueue',
         'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',

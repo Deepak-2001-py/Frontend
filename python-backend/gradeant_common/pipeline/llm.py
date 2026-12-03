@@ -37,6 +37,9 @@ class LLMClient(Protocol):
 
     def transcribe_pdf(self, pdf_bytes: bytes, prompt: str, *, temperature: float, max_output_tokens: int) -> str: ...
 
+    def generate_json(self, prompt: str, schema: dict, *, pdf_bytes: Optional[bytes] = None, system: Optional[str] = None,
+                      temperature: float, max_output_tokens: int) -> str: ...
+
 
 def retry_delay_from(message: str) -> Optional[int]:
     """The server's suggested wait, if the error text carries one (port of grader_lambda._extract_retry_delay)."""
@@ -70,10 +73,10 @@ class GeminiClient:
                 self._client = genai.Client(api_key=key)
             return self._client
 
-    def _call(self, contents, temperature, max_output_tokens):
+    def _call(self, contents, temperature, max_output_tokens, **extra):
         from google.genai import types
         client = self._sdk()
-        config = types.GenerateContentConfig(temperature=temperature, max_output_tokens=max_output_tokens)
+        config = types.GenerateContentConfig(temperature=temperature, max_output_tokens=max_output_tokens, **extra)
         last = None
         for attempt in range(self.retries):
             try:
@@ -102,6 +105,16 @@ class GeminiClient:
         from google.genai import types
         part = types.Part.from_bytes(data=pdf_bytes, mime_type='application/pdf')
         return self._call([part, prompt], temperature, max_output_tokens)
+
+    def generate_json(self, prompt, schema, *, pdf_bytes=None, system=None, temperature, max_output_tokens):
+        """A reply constrained to `schema` (Gemini structured output). Returns the raw text; the caller
+        parses and validates it again, because a schema-shaped reply can still carry bad values."""
+        from google.genai import types
+        contents = [types.Part.from_bytes(data=pdf_bytes, mime_type='application/pdf'), prompt] if pdf_bytes else prompt
+        extra = {'response_mime_type': 'application/json', 'response_json_schema': schema}
+        if system:
+            extra['system_instruction'] = system
+        return self._call(contents, temperature, max_output_tokens, **extra)
 
 
 _override = None

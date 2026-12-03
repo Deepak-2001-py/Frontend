@@ -157,6 +157,8 @@ const config = {
     jobs: oneOf('JOBS_DRIVER', ['inline', 'sqs'], 'inline'),
     ai: driver('AI_DRIVER', 'ai', ['canned', 'gemini'], 'canned'),
     grading: driver('GRADING_DRIVER', 'grading', ['log', 'lambda', 'sqs'], 'log'),
+    // Re-parse button: sqs = a {"type":"parse_qp"} message to the jsonifier queue; log = only logged.
+    qpParse: oneOf('QP_PARSE_DRIVER', ['log', 'sqs'], 'log'),
     // aws: an empty JWT_SECRET falls back to JWT_SECRET_ARN (Secrets Manager); env: environment only.
     secrets: isProduction ? providers.secrets : 'aws',
   },
@@ -250,6 +252,14 @@ const config = {
     flagConfidence: float('FLAG_CONFIDENCE', 0.75),
   },
 
+  // Question-paper parse (python-backend/QP_PARSE_PLAN.md): the jsonifier parses an uploaded paper.
+  qpParse: {
+    // QP_PARSE_DRIVER=sqs: the jsonifier's queue URL (the same queue the S3 events use).
+    queueUrl: str('QP_PARSE_QUEUE_URL'),
+    // A parse still "running" after this long is shown as failed (the worker died or was dead-lettered).
+    staleMinutes: int('QP_PARSE_STALE_MINUTES', 15),
+  },
+
   // AI_DRIVER=gemini: the one model for every AI call in GradeAnt (the grading pipeline uses
   // the same GEMINI_MODEL). The key: GEMINI_API_KEY, or GEMINI_API_KEY_ARN (Secrets Manager).
   gemini: {
@@ -271,6 +281,10 @@ function validate(c) {
     } else if (!c.auth.jwtSecret && !c.auth.jwtSecretArn) problems.push('JWT_SECRET_ARN (or JWT_SECRET) is required')
     if (c.cors.origins.length === 0) problems.push('CORS origins are required (app.yaml urls.production.corsOrigins)')
     if (c.drivers.db === 'memory' || c.drivers.db === 'pglite') problems.push(`DB_DRIVER=${c.drivers.db} is for local development only`)
+    // A Supabase deployment (deployment: hybrid) is Supabase ONLY: DB_DRIVER can't send it to DynamoDB.
+    else if (c.deployment.providers.database === 'supabase' && c.drivers.db !== 'postgres') {
+      problems.push(`deployment "${c.deployment.name}" uses the Supabase database only; DB_DRIVER=${c.drivers.db} is not allowed (use postgres or unset it)`)
+    }
     if (c.drivers.db === 'postgres' && !c.postgres.url) problems.push('SUPABASE_DB_URL is required for the Supabase database (Supabase → Connect → Session pooler)')
     if (c.drivers.jobs === 'sqs' && !c.jobs.queueUrl) problems.push('JOBS_DRIVER=sqs needs JOBS_QUEUE_URL')
     if (c.drivers.ai === 'gemini' && !c.gemini.apiKey && !(c.drivers.secrets === 'aws' && c.gemini.apiKeyArn)) {

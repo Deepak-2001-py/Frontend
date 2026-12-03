@@ -140,7 +140,42 @@ export function enrolledStudents(assignment, users) {
 }
 
 /** One canonical copy of each parsed question (question text is denormalised onto every student's rows). */
+/** The parsed question paper stored on the assignment (QP parse on upload), or null (migrated papers). */
+export function storedQuestions(assignment) {
+  const qs = assignment?.questions
+  if (!Array.isArray(qs) || !qs.length) return null
+  return qs.map((q) => ({
+    question_number: q.question_number ?? null,
+    subpart: q.subpart ?? null,
+    question: q.question ?? null,
+    max_marks: q.max_marks ?? null,
+    ocr_confidence: q.ocr_confidence ?? null,
+    question_reviewed: truthy(q.question_reviewed_at),
+  }))
+}
+
+/**
+ * The question paper's status for the screens: a parse still running after QP_PARSE_STALE_MINUTES
+ * is reported as failed (timeout) — the worker died or its message was dead-lettered.
+ */
+export function qpState(item, hasQuestions = false) {
+  let status = item.qp_status ?? 'qp_uploaded'
+  let error = item.qp_parse_error ?? null
+  if (status === 'qp_parsing') {
+    // The later of the two: a re-parse request is newer than the previous attempt's start.
+    const since = Math.max(...[item.qp_parse_started_at, item.qp_parse_requested_at].map((t) => Date.parse(t || '')).filter(Number.isFinite))
+    if (Number.isFinite(since) && Date.now() - since > config.qpParse.staleMinutes * 60_000) {
+      status = 'qp_parse_failed'
+      error = { code: 'timeout', message: 'Reading the question paper took too long. Please try again.' }
+    }
+  }
+  if (hasQuestions && ['upload_requested', 'qp_uploaded'].includes(status)) status = 'qp_parsed'
+  return { qp_status: status, qp_parse_error: status === 'qp_parse_failed' ? error : null }
+}
+
 export async function questions(assignment, byStudent) {
+  const stored = storedQuestions(assignment)
+  if (stored) return stored
   const rows = byStudent ?? (await gradingRows(assignment))
   const out = new Map()
   for (const entry of rows.values()) {
@@ -166,14 +201,15 @@ export const marksTotal = (qs) => sum(qs.map((q) => num(q.max_marks)))
 export async function assignmentView(item, byStudent) {
   const rows = byStudent ?? (await gradingRows(item))
   const qs = await questions(item, rows)
-  let qpStatus = item.qp_status ?? 'qp_uploaded'
-  if (qs.length && ['upload_requested', 'qp_uploaded'].includes(qpStatus)) qpStatus = 'qp_parsed'
+  const state = qpState(item, qs.length > 0)
   let submitted = 0
   for (const entry of rows.values()) if (entry.details.length || entry.summary !== null) submitted += 1
-  const view = Object.fromEntries(Object.entries(item).filter(([k]) => k !== 'rubric' && k !== 'teacher_id'))
+  // Large or internal fields stay out of list/detail payloads (questions come from getParsedQuestions).
+  const hidden = new Set(['rubric', 'teacher_id', 'questions', 'qp_source_etag', 'qp_parse_model'])
+  const view = Object.fromEntries(Object.entries(item).filter(([k]) => !hidden.has(k)))
   return {
     ...view,
-    qp_status: qpStatus,
+    ...state,
     question_count: qs.length || (item.question_count ?? null),
     total_marks: marksTotal(qs) || (item.total_marks ?? null),
     submitted,

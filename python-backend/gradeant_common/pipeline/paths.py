@@ -11,6 +11,9 @@ jsonifier.py JsonifierProcessor.setup_s3_paths):
     <root>/teachers/QPRubricWithAnswers/<aid>__<qp>/solution_pdfs/<aid>_<qp>_answer.pdf
     <base>/QP_schemas/QP_schemas_json/<qp>_schema.json     base = QPRubricWithAnswers/… if the
     <base>/rubric_jsons/<qp>_rubric.json                   solution PDF exists, else QP_Rubric/…
+
+The QP parser (qp_parse.py, run by the jsonifier on a QP_pdfs/ upload) writes the schema JSON under
+BOTH bases and the answer schema .txt under QP_Rubric, so the base choice no longer matters.
 """
 import re
 from dataclasses import dataclass
@@ -114,6 +117,24 @@ class Layout:
 
     def rubric_json(self, has_solution):
         return f'{self.rubric_base(has_solution)}/rubric_jsons/{self.qp_id}_rubric.json'
+
+
+def parse_qp_key(key):
+    """'<root>/teachers/QP_Rubric/<aid>__<qp>/QP_pdfs/<qp>.pdf' → Layout. Anything else raises.
+
+    The ids come only from the key (never from the PDF's content) and must be plain ids; the file
+    stem must equal the question-paper id, as upload.service pipelineKey writes it.
+    """
+    parts = (key or '').split('/')
+    if len(parts) != 6 or parts[1:3] != ['teachers', 'QP_Rubric'] or parts[4] != 'QP_pdfs' or '__' not in parts[3]:
+        raise PipelineInputError(f'Not a question-paper key: {key!r}')
+    assignment_id, qp_id = parts[3].split('__', 1)
+    stem, dot, ext = parts[5].rpartition('.')
+    if not dot or ext.lower() != 'pdf':
+        raise PipelineInputError(f'Expected a .pdf file: {key!r}')
+    if not parts[0] or not valid_id(assignment_id) or not valid_id(qp_id) or stem != qp_id:
+        raise PipelineInputError(f'Bad assignment or question-paper id in {key!r}')
+    return Layout(parts[0], assignment_id, qp_id)
 
 
 def parse_student_key(key):

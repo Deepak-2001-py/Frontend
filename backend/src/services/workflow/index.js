@@ -10,6 +10,8 @@ import {
   getParsedQuestions,
   getRubric,
   listAssignments,
+  markQpUploaded,
+  reparseQuestionPaper,
   setGradingMethod,
   startGrading,
 } from './assignments.js'
@@ -23,6 +25,8 @@ export const operations = {
   getAssignment,
   createAssignment,
   getParsedQuestions,
+  markQpUploaded,
+  reparseQuestionPaper,
   confirmQuestions,
   setGradingMethod,
   getRubric,

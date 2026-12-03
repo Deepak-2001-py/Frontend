@@ -2,7 +2,10 @@
 // grading → rubric → verify → start grading (wireframe §13).
 import { randomUUID } from 'node:crypto'
 import { triggerGrading } from '../../aws/lambda.js'
-import { badRequest, conflict } from '../../lib/errors.js'
+import { storage } from '../../aws/s3.js'
+import { sendQpParse } from '../../aws/sqs.js'
+import config from '../../config/index.js'
+import { HttpError, badRequest, conflict, isConditionalCheckFailed } from '../../lib/errors.js'
 import { num, pyStr, sortBy, trunc, truthy } from '../../lib/py.js'
 import * as wf from '../../repositories/workflow.repository.js'
 import { enqueueJob } from '../jobs.service.js'
@@ -17,12 +20,15 @@ import {
   myAssignments,
   now,
   putSubmissionStatus,
+  qpState,
   questions,
+  storedQuestions,
   required,
   requireRole,
   userSettings,
   usersById,
 } from './context.js'
+import { marksComplete, totalMarks, writeSchemaFiles } from './qpSchema.js'
 
 const shortId = () => randomUUID().replace(/-/g, '').slice(0, 10)
 
@@ -74,24 +80,116 @@ export async function getParsedQuestions(body, caller) {
   requireRole(caller, 'teacher', 'admin')
   const [assignmentId] = required(body, 'assignment_id')
   const item = await loadAssignment(assignmentId, caller)
-  const qs = await questions(item)
+  const stored = storedQuestions(item)
+  const qs = stored ?? (await questions(item))
   return {
-    qp_status: qs.length ? 'qp_parsed' : (item.qp_status ?? 'qp_uploaded'),
+    ...qpState(item, qs.length > 0),
     questions: qs,
     paper_total: marksTotal(qs),
+    source: stored ? 'qp_parse' : qs.length ? 'grading_rows' : null,
+    marks_complete: stored ? marksComplete(item.questions) : qs.length > 0,
+    // D5: text and marks can be edited; adding / removing questions isn't offered.
+    editable_structure: false,
+    reparse_available: config.drivers.qpParse === 'sqs' && Boolean(config.qpParse.queueUrl),
+    qp_parsed_at: item.qp_parsed_at ?? null,
   }
+}
+
+// States the paper can still be (re)read in (python-backend/QP_PARSE_PLAN.md §1.4).
+const PARSEABLE = ['qp_uploaded', 'qp_parsing', 'qp_parsed', 'qp_parse_failed']
+
+/** Marks the paper as being read and clears an old error, only from one of the `from` states. */
+async function startParse(item, from) {
+  const values = { ':qp': item.qp_id, ':s': 'qp_parsing', ':t': now() }
+  from.forEach((status, i) => {
+    values[`:f${i}`] = status
+  })
+  try {
+    await wf.updateAssignment(item.assignment_id, {
+      UpdateExpression: 'SET qp_status = :s, qp_parse_requested_at = :t REMOVE qp_parse_error',
+      ConditionExpression: `qp_id = :qp AND qp_status IN (${from.map((_, i) => `:f${i}`).join(', ')})`,
+      ExpressionAttributeValues: values,
+    })
+    return true
+  } catch (err) {
+    if (isConditionalCheckFailed(err)) return false
+    throw err
+  }
+}
+
+/**
+ * The web app calls this right after the question paper's PUT succeeds, so the screen shows
+ * "reading…" at once. The worker (S3 event) stays the authority on the result. It never moves a
+ * parsed paper back to parsing: the worker may already have finished.
+ */
+export async function markQpUploaded(body, caller) {
+  requireRole(caller, 'teacher', 'admin')
+  const [assignmentId] = required(body, 'assignment_id')
+  const item = await loadAssignment(assignmentId, caller)
+  const started = await startParse(item, ['qp_uploaded', 'qp_parse_failed'])
+  return { ok: true, qp_status: started ? 'qp_parsing' : (item.qp_status ?? 'qp_uploaded') }
+}
+
+/** "Try again": the jsonifier reads the already-uploaded PDF again (D3: an SQS message). */
+export async function reparseQuestionPaper(body, caller) {
+  requireRole(caller, 'teacher', 'admin')
+  const [assignmentId] = required(body, 'assignment_id')
+  const item = await loadAssignment(assignmentId, caller)
+  if (config.drivers.qpParse !== 'sqs' || !config.qpParse.queueUrl) throw new HttpError(503, "Re-reading isn't set up on this server; upload the PDF again.")
+  const locked = 'The questions are locked: the rubric or grading has already started.'
+  if (!PARSEABLE.includes(item.qp_status ?? 'qp_uploaded')) throw conflict(locked)
+  if (config.storage.uploadLayout === 'pipeline' && config.storage.pipelineBucket) {
+    const root = config.storage.pipelineRoot
+    const pdf = `${root}/teachers/QP_Rubric/${item.assignment_id}__${item.qp_id}/QP_pdfs/${item.qp_id}.pdf`
+    try {
+      await storage().head(config.storage.pipelineBucket, pdf)
+    } catch {
+      throw conflict('Upload the question paper first.')
+    }
+  }
+  // Status first: a parsed paper would otherwise be skipped as a repeat delivery of the same PDF.
+  if (!(await startParse(item, PARSEABLE))) throw conflict(locked)
+  await sendQpParse(item.assignment_id, item.qp_id)
+  return { ok: true, qp_status: 'qp_parsing' }
+}
+
+function missingForConfirm(stored) {
+  const label = (q) => `Q${q.question_number}${q.subpart ?? ''}`
+  const noText = stored.filter((q) => !truthy(q.question) || !pyStr(q.question).trim()).map(label)
+  const noMarks = stored.filter((q) => !(typeof q.max_marks === 'number' && q.max_marks > 0)).map(label)
+  const parts = []
+  if (noText.length) parts.push(`add the text of ${noText.join(', ')}`)
+  if (noMarks.length) parts.push(`add marks for ${noMarks.join(', ')}`)
+  return parts.length ? `Before confirming, ${parts.join(' and ')}.` : null
 }
 
 export async function confirmQuestions(body, caller) {
   requireRole(caller, 'teacher', 'admin')
   const [assignmentId] = required(body, 'assignment_id')
   const item = await loadAssignment(assignmentId, caller)
+  if (qpState(item).qp_status === 'qp_parsing') throw conflict('The question paper is still being read.')
+  const stored = Array.isArray(item.questions) && item.questions.length ? item.questions : null
   const qs = await questions(item)
   if (!qs.length) throw conflict('No parsed questions yet — they appear once the first answers are processed.')
-  await wf.updateAssignment(assignmentId, {
-    UpdateExpression: 'SET questions_confirmed_at = :t, question_count = :n, total_marks = :m, qp_status = if_not_exists(qp_status, :s)',
-    ExpressionAttributeValues: { ':t': now(), ':n': qs.length, ':m': marksTotal(qs), ':s': 'qp_parsed' },
-  })
+  let expression = 'SET questions_confirmed_at = :t, question_count = :n, total_marks = :m, qp_status = if_not_exists(qp_status, :s)'
+  const values = { ':t': now(), ':n': qs.length, ':m': marksTotal(qs), ':s': 'qp_parsed' }
+  if (stored) {
+    const missing = missingForConfirm(stored)
+    if (missing) throw conflict(missing)
+    // D2: the grader's files are written here, before confirming, so a failure is visible.
+    let written
+    try {
+      written = await writeSchemaFiles(item, stored)
+    } catch {
+      throw new HttpError(502, "The grading files couldn't be written. Please try again.")
+    }
+    if (written.written) {
+      expression += ', qp_schema_complete = :c, qp_schema_written_at = :t'
+      values[':c'] = written.complete
+    }
+    values[':m'] = totalMarks(stored)
+  }
+  await wf.updateAssignment(assignmentId, { UpdateExpression: expression, ExpressionAttributeValues: values })
   return { ok: true }
 }
 
@@ -100,6 +198,9 @@ export async function setGradingMethod(body, caller) {
   const [assignmentId, method] = required(body, 'assignment_id', 'method')
   if (method !== 'ai' && method !== 'standard') throw badRequest("method must be 'ai' or 'standard'.")
   const item = await loadAssignment(assignmentId, caller)
+  const paper = qpState(item, Boolean(storedQuestions(item)))
+  if (paper.qp_status === 'qp_parsing') throw conflict('The question paper is still being read.')
+  if (paper.qp_status === 'qp_parse_failed' && !storedQuestions(item)) throw conflict("The question paper couldn't be read yet.")
   const defaults = userSettings(caller.user)
   const persona = [body.persona, item.persona, defaults.default_persona].find(truthy) ?? defaults.default_persona
   if (!PERSONAS.includes(persona)) throw badRequest(`persona must be one of ${PERSONAS.join(', ')}.`)

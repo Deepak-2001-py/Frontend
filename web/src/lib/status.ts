@@ -10,6 +10,8 @@
 export const QP_STATUSES = [
   'upload_requested',
   'qp_uploaded',
+  'qp_parsing',
+  'qp_parse_failed',
   'qp_parsed',
   'rubric_generating',
   'rubric_generated',
@@ -36,6 +38,8 @@ export type Tone = 'neutral' | 'info' | 'brand' | 'warning' | 'success' | 'dange
 export const STATUS_META: Record<QpStatus | SubmissionStatus, { label: string; tone: Tone }> = {
   upload_requested: { label: 'Awaiting upload', tone: 'neutral' },
   qp_uploaded: { label: 'Uploaded', tone: 'info' },
+  qp_parsing: { label: 'Reading question paper…', tone: 'brand' },
+  qp_parse_failed: { label: "Couldn't read the paper", tone: 'danger' },
   qp_parsed: { label: 'Questions parsed', tone: 'info' },
   rubric_generating: { label: 'Drafting rubric…', tone: 'brand' },
   rubric_generated: { label: 'Rubric ready to review', tone: 'warning' },

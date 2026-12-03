@@ -74,8 +74,9 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-from gradeant_common import ai, config, dynamo
-from gradeant_common.dynamo import query_all as _query_all, scan_all as _scan_all, to_dynamo as _to_dynamo
+from gradeant_common import ai, config, dynamo, qp_questions
+from gradeant_common.dynamo import from_dynamo as _from_dynamo, query_all as _query_all, scan_all as _scan_all, to_dynamo as _to_dynamo
+from gradeant_common.pipeline import qp_schema
 from gradeant_common.dispatch import operations
 from gradeant_common.http import ApiError, create_response, json_default as _json_default
 
@@ -255,7 +256,11 @@ def _enrolled_students(assignment, users):
 
 
 def _questions(assignment, by_student=None):
-    """One canonical copy of each parsed question (question text is denormalised onto every student's rows)."""
+    """One canonical copy of each parsed question: the stored parsed paper first (QP parse on upload),
+    else from the students' rows (migrated papers: question text is denormalised onto every row)."""
+    stored = qp_questions.stored_questions(assignment)
+    if stored:
+        return stored
     by_student = by_student if by_student is not None else _grading_rows(assignment)
     questions = {}
     for entry in by_student.values():
@@ -276,16 +281,16 @@ def _questions(assignment, by_student=None):
 def _assignment_view(item, by_student=None):
     by_student = by_student if by_student is not None else _grading_rows(item)
     questions = _questions(item, by_student)
-    qp_status = item.get('qp_status', 'qp_uploaded')
-    if questions and qp_status in ('upload_requested', 'qp_uploaded'):
-        qp_status = 'qp_parsed'
+    state = qp_questions.qp_state(item, bool(questions))
     submitted = 0
     for entry in by_student.values():
         if entry['details'] or entry['summary'] is not None:
             submitted += 1
-    view = {k: v for k, v in item.items() if k not in ('rubric', 'teacher_id')}
+    # Large or internal fields stay out of list/detail payloads (questions come from getParsedQuestions).
+    hidden = ('rubric', 'teacher_id', 'questions', 'qp_source_etag', 'qp_parse_model')
+    view = {k: v for k, v in item.items() if k not in hidden}
     view.update({
-        'qp_status': qp_status,
+        **state,
         'question_count': len(questions) or item.get('question_count'),
         'total_marks': sum(_num(q.get('max_marks')) for q in questions) or item.get('total_marks'),
         'submitted': submitted,
@@ -347,29 +352,90 @@ def get_parsed_questions(body, caller):
     _require(caller, 'teacher', 'admin')
     (assignment_id,) = _required(body, 'assignment_id')
     item = _load_assignment(assignment_id, caller)
-    questions = _questions(item)
+    stored = qp_questions.stored_questions(item)
+    questions = stored or _questions(item)
     return {
-        'qp_status': 'qp_parsed' if questions else item.get('qp_status', 'qp_uploaded'),
+        **qp_questions.qp_state(item, bool(questions)),
         'questions': questions,
         'paper_total': sum(_num(q.get('max_marks')) for q in questions),
+        'source': 'qp_parse' if stored else ('grading_rows' if questions else None),
+        'marks_complete': qp_schema.marks_complete(_from_dynamo(item['questions'])) if stored else bool(questions),
+        # D5: text and marks can be edited; adding / removing questions isn't offered.
+        'editable_structure': False,
+        'reparse_available': qp_questions.reparse_available(),
+        'qp_parsed_at': item.get('qp_parsed_at'),
     }
+
+
+def _start_parse(item, allowed):
+    """Marks the paper as being read (clears an old error), only from one of the `allowed` states."""
+    try:
+        assignments_table.update_item(
+            Key={'assignment_id': item['assignment_id']},
+            UpdateExpression='SET qp_status = :s, qp_parse_requested_at = :t REMOVE qp_parse_error',
+            ConditionExpression=Attr('qp_id').eq(item['qp_id']) & Attr('qp_status').is_in(list(allowed)),
+            ExpressionAttributeValues={':s': 'qp_parsing', ':t': _now()},
+        )
+        return True
+    except ClientError as e:
+        if e.response.get('Error', {}).get('Code') == 'ConditionalCheckFailedException':
+            return False
+        raise
+
+
+def mark_qp_uploaded(body, caller):
+    """Right after the question paper's PUT: show "reading…" at once; never moves a parsed paper back."""
+    _require(caller, 'teacher', 'admin')
+    (assignment_id,) = _required(body, 'assignment_id')
+    item = _load_assignment(assignment_id, caller)
+    started = _start_parse(item, ('qp_uploaded', 'qp_parse_failed'))
+    return {'ok': True, 'qp_status': 'qp_parsing' if started else item.get('qp_status', 'qp_uploaded')}
+
+
+def reparse_question_paper(body, caller):
+    """"Try again": the jsonifier reads the uploaded PDF again (an SQS message, D3)."""
+    _require(caller, 'teacher', 'admin')
+    (assignment_id,) = _required(body, 'assignment_id')
+    item = _load_assignment(assignment_id, caller)
+    if not qp_questions.reparse_available():
+        raise ApiError(503, "Re-reading isn't set up on this server; upload the PDF again.")
+    locked = 'The questions are locked: the rubric or grading has already started.'
+    if item.get('qp_status', 'qp_uploaded') not in qp_questions.PARSEABLE:
+        raise ApiError(409, locked)
+    if not qp_questions.qp_pdf_exists(item):
+        raise ApiError(409, 'Upload the question paper first.')
+    if not _start_parse(item, qp_questions.PARSEABLE):
+        raise ApiError(409, locked)
+    qp_questions.send_qp_parse(item['assignment_id'], item['qp_id'])
+    return {'ok': True, 'qp_status': 'qp_parsing'}
 
 
 def confirm_questions(body, caller):
     _require(caller, 'teacher', 'admin')
     (assignment_id,) = _required(body, 'assignment_id')
     item = _load_assignment(assignment_id, caller)
+    if qp_questions.qp_state(item)['qp_status'] == 'qp_parsing':
+        raise ApiError(409, 'The question paper is still being read.')
+    stored = item.get('questions') if isinstance(item.get('questions'), list) and item.get('questions') else None
     questions = _questions(item)
     if not questions:
         raise ApiError(409, 'No parsed questions yet — they appear once the first answers are processed.')
-    assignments_table.update_item(
-        Key={'assignment_id': assignment_id},
-        UpdateExpression='SET questions_confirmed_at = :t, question_count = :n, total_marks = :m, qp_status = if_not_exists(qp_status, :s)',
-        ExpressionAttributeValues={
-            ':t': _now(), ':n': len(questions),
-            ':m': _to_dynamo(sum(_num(q.get('max_marks')) for q in questions)), ':s': 'qp_parsed',
-        },
-    )
+    expr = 'SET questions_confirmed_at = :t, question_count = :n, total_marks = :m, qp_status = if_not_exists(qp_status, :s)'
+    values = {':t': _now(), ':n': len(questions), ':m': _to_dynamo(sum(_num(q.get('max_marks')) for q in questions)), ':s': 'qp_parsed'}
+    if stored:
+        stored = _from_dynamo(stored)
+        missing = qp_questions.missing_for_confirm(stored)
+        if missing:
+            raise ApiError(409, missing)
+        try:  # D2: the grader's files are written before confirming, so a failure is visible.
+            written = qp_questions.write_schema_files(item, stored)
+        except Exception:  # noqa: BLE001
+            raise ApiError(502, "The grading files couldn't be written. Please try again.") from None
+        if written['written']:
+            expr += ', qp_schema_complete = :c, qp_schema_written_at = :t'
+            values[':c'] = written['complete']
+        values[':m'] = _to_dynamo(qp_schema.total_marks(stored))
+    assignments_table.update_item(Key={'assignment_id': assignment_id}, UpdateExpression=expr, ExpressionAttributeValues=values)
     return {'ok': True}
 
 
@@ -379,6 +445,11 @@ def set_grading_method(body, caller):
     if method not in ('ai', 'standard'):
         raise ApiError(400, "method must be 'ai' or 'standard'.")
     item = _load_assignment(assignment_id, caller)
+    paper = qp_questions.qp_state(item, bool(qp_questions.stored_questions(item)))
+    if paper['qp_status'] == 'qp_parsing':
+        raise ApiError(409, 'The question paper is still being read.')
+    if paper['qp_status'] == 'qp_parse_failed' and not qp_questions.stored_questions(item):
+        raise ApiError(409, "The question paper couldn't be read yet.")
     defaults = _user_settings(caller['user'])
     persona = body.get('persona') or item.get('persona') or defaults['default_persona']
     if persona not in PERSONAS:
@@ -1235,6 +1306,8 @@ OPERATIONS = {
     'getAssignment': get_assignment,
     'createAssignment': create_assignment,
     'getParsedQuestions': get_parsed_questions,
+    'markQpUploaded': mark_qp_uploaded,
+    'reparseQuestionPaper': reparse_question_paper,
     'confirmQuestions': confirm_questions,
     'setGradingMethod': set_grading_method,
     'getRubric': get_rubric,

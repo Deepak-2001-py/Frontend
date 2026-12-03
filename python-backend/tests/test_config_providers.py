@@ -62,13 +62,34 @@ def test_hybrid_selects_supabase_in_production_only(use_doc):
     assert config.database() == 'dynamodb'
 
 
-def test_env_override_wins(use_doc, monkeypatch):
-    use_doc(shipped())
+def test_env_override_on_the_aws_target(use_doc, monkeypatch):
+    use_doc({**shipped(), 'deployment': 'aws'})
     monkeypatch.setenv('DATABASE_PROVIDER', 'supabase')
-    assert config.database() == 'supabase'
+    assert config.database() == 'supabase'  # an all-AWS deployment may move to Supabase
     monkeypatch.setenv('DATABASE_PROVIDER', 'mongodb')
     with pytest.raises(RuntimeError, match='DATABASE_PROVIDER must be one of dynamodb, supabase'):
         config.database()
+
+
+def test_hybrid_is_supabase_only(use_doc, monkeypatch):
+    doc = {**shipped(), 'deployment': 'hybrid'}
+    use_doc(doc)
+    monkeypatch.setenv('DATABASE_PROVIDER', 'supabase')
+    assert config.database() == 'supabase'
+    monkeypatch.setenv('DATABASE_PROVIDER', 'dynamodb')
+    with pytest.raises(RuntimeError, match='deployment "hybrid" uses the Supabase database only; DATABASE_PROVIDER=dynamodb'):
+        config.database()
+    # …and nothing reaches a DynamoDB table on it.
+    monkeypatch.delenv('DATABASE_PROVIDER')
+    from gradeant_common import dynamo
+    with pytest.raises(RuntimeError, match='DynamoDB is not used when database: supabase'):
+        dynamo.table('assignments')
+
+
+def test_shipped_file_is_hybrid_supabase(use_doc):
+    """The repo's app.yaml is the live deployment: hybrid, Supabase only."""
+    use_doc(shipped())
+    assert shipped()['deployment'] == 'hybrid' and config.database() == 'supabase'
 
 
 @pytest.mark.parametrize('mutate, message', [

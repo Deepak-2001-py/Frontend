@@ -197,6 +197,12 @@ def verify(manifest):
     env = {'PATH': os.environ.get('PATH', ''), 'SYSTEMROOT': os.environ.get('SYSTEMROOT', ''),
            'APP_ENV': 'production', 'JWT_SECRET': 'package-verification-only', 'CORS_ALLOWED_ORIGINS': 'https://example.invalid',
            'AWS_DEFAULT_REGION': 'eu-north-1', 'AWS_ACCESS_KEY_ID': 'x', 'AWS_SECRET_ACCESS_KEY': 'x', 'PYTHONDONTWRITEBYTECODE': '1'}
+    # Workers are checked exactly as they run (production, the app.yaml deployment's database; hybrid =
+    # Supabase only). On a Supabase deployment the API functions (DynamoDB only, not deployed in hybrid:
+    # the Node API on Render serves them) are only import-checked, in development mode.
+    sys.path.insert(0, HERE)
+    from gradeant_common import config as app_cfg
+    supabase_only = app_cfg.providers()['database'] == 'supabase'
     failed = 0
     print('\nVerifying each function from its zip + layers:')
     for fn in manifest['functions'].values():
@@ -217,8 +223,9 @@ def verify(manifest):
         else:
             route = fn['routes'][0].split(' ', 1)[1].replace('/*', '')
             event, want = {'httpMethod': 'OPTIONS', 'path': route, 'headers': {'Origin': 'https://example.invalid'}}, 204
+        fn_env = env if fn.get('kind') == 'worker' or not supabase_only else {**env, 'APP_ENV': 'development'}
         r = subprocess.run(python + ['-c', VERIFY_SCRIPT, task, py_path, name, json.dumps(event)],
-                           capture_output=True, text=True, env=env, timeout=120)
+                           capture_output=True, text=True, env=fn_env, timeout=120)
         try:
             out = json.loads(r.stdout.strip().splitlines()[-1])
         except (IndexError, ValueError):
@@ -226,7 +233,8 @@ def verify(manifest):
         ok = out.get('status') == want
         failed += not ok
         what = f"{event['httpMethod']} {event['path']}" if 'httpMethod' in event else 'SQS {"Records": []}'
-        print(f"  {'ok  ' if ok else 'FAIL'} gradeant-{name:<12} {what} → {out.get('status')}"
+        mode_note = '' if fn_env is env else ' [import check only: not deployed on a Supabase deployment]'
+        print(f"  {'ok  ' if ok else 'FAIL'} gradeant-{name:<12} {what} → {out.get('status')}{mode_note}"
               f" (Python {out.get('python', '?')})" + ('' if ok else f'\n{r.stdout}\n{r.stderr}'))
     shutil.rmtree(tmp, ignore_errors=True)
     if failed:

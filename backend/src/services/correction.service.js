@@ -3,12 +3,13 @@
 //   Student: getAnswersForCorrection / submitAnswerCorrections (OCR'd answer text)
 //   Teacher: getQuestionsForCorrection / submitQuestionCorrections (parsed question
 //            text, fanned out to every student's denormalised copy)
-import { isConditionalCheckFailed, badRequest, forbidden, reply } from '../lib/errors.js'
+import { HttpError, isConditionalCheckFailed, badRequest, conflict, forbidden, reply } from '../lib/errors.js'
 import { isoNaive, pyStr, sortBy, truthy } from '../lib/py.js'
 import { getRow, studentRows, summaryRows, updateRow } from '../repositories/grading.repository.js'
 import * as wf from '../repositories/workflow.repository.js'
 import { canManage, firstOwner, ownerResolver } from './ownership.js'
-import { RANK, rank } from './workflow/context.js'
+import { RANK, qpState, rank } from './workflow/context.js'
+import { mergeEdits, totalMarks, writeSchemaFiles } from './workflow/qpSchema.js'
 
 /**
  * Once a paper is graded (a summary row exists) or its submission has reached
@@ -155,11 +156,86 @@ export async function submitAnswerCorrections(body, caller) {
 /** Roster for a question paper — every student's summary row (type-index). */
 const classRoster = (qpId, assignmentId) => summaryRows(assignmentId, qpId)
 
+/**
+ * The assignment, when its question paper was parsed on upload and the caller may manage it; else null
+ * (migrated papers: their questions live only on the students' rows).
+ */
+async function storedPaper(assignmentId, qpId, caller) {
+  const item = await wf.getAssignment(assignmentId)
+  if (!item || item.qp_id !== qpId || !Array.isArray(item.questions) || !item.questions.length) return null
+  if (!(await canManage(caller, assignmentId, item.teacher_id))) throw forbidden('This assignment belongs to a different teacher.')
+  return item
+}
+
+/**
+ * Applies text / marks edits to the stored questions (optimistic: questions_version must not have
+ * moved; one retry on a lost race), then rewrites the grader's files (D2). → { changed, schema }
+ */
+async function updateStoredQuestions(paper, corrections, caller) {
+  let item = paper
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (qpState(item).qp_status === 'qp_parsing') throw conflict('The question paper is being read again; wait for it to finish.')
+    const at = isoNaive()
+    const { questions, changed } = mergeEdits(item.questions, corrections, { reviewer: caller.user_id, now: at })
+    const version = item.questions_version
+    const values = { ':q': questions, ':v1': Number(version ?? 0) + 1, ':t': at, ':u': caller.user_id, ':n': questions.length, ':m': totalMarks(questions) }
+    let condition = 'attribute_not_exists(questions_version)'
+    if (version !== undefined && version !== null) {
+      condition = 'questions_version = :v0'
+      values[':v0'] = version
+    }
+    try {
+      await wf.updateAssignment(item.assignment_id, {
+        UpdateExpression:
+          'SET questions = :q, questions_version = :v1, questions_edited_at = :t, questions_edited_by = :u, question_count = :n, total_marks = :m',
+        ConditionExpression: condition,
+        ExpressionAttributeValues: values,
+      })
+    } catch (err) {
+      if (!isConditionalCheckFailed(err) || attempt === 1) throw err
+      item = await wf.getAssignment(item.assignment_id)
+      continue
+    }
+    let schema
+    try {
+      schema = await writeSchemaFiles(item, questions)
+    } catch {
+      // The edit is saved; Confirm writes the files again before anything is graded.
+      throw new HttpError(502, "Saved, but the grading files couldn't be updated. Confirm the questions to retry.")
+    }
+    if (schema.written) {
+      await wf.updateAssignment(item.assignment_id, {
+        UpdateExpression: 'SET qp_schema_complete = :c, qp_schema_written_at = :t',
+        ExpressionAttributeValues: { ':c': schema.complete, ':t': at },
+      })
+    }
+    return { changed, schema }
+  }
+  throw conflict('The questions changed while saving; reload and try again.')
+}
+
 /** One canonical copy of each question's parsed text, so the teacher reviews it once. */
 export async function getQuestionsForCorrection(body, caller) {
   if (!['teacher', 'admin'].includes(caller.role)) throw forbidden('Only a teacher or admin can review question text.')
   const { qp_id: qpId, assignment_id: assignmentId } = body
   if (!truthy(qpId) || !truthy(assignmentId)) throw badRequest('qp_id and assignment_id are required')
+
+  // A paper parsed on upload: its stored questions (the source of truth), no student rows needed.
+  const paper = await storedPaper(assignmentId, qpId, caller)
+  if (paper) {
+    const questions = paper.questions.map((q) => ({
+      question_number: q.question_number ?? null,
+      subpart: q.subpart ?? null,
+      question: q.question ?? null,
+      is_latex: q.is_latex ?? false,
+      max_marks: q.max_marks ?? null,
+      ocr_confidence: q.ocr_confidence ?? null,
+      question_reviewed: truthy(q.question_reviewed_at),
+      question_reviewed_by: q.question_reviewed_by ?? null,
+      question_reviewed_at: q.question_reviewed_at ?? null,
+    }))
+    return { qp_id: qpId, assignment_id: assignmentId, questions }
+  }
 
   let roster = await classRoster(qpId, assignmentId)
   if (caller.role === 'teacher') {
@@ -202,6 +278,10 @@ export async function submitQuestionCorrections(body, caller) {
   if (!truthy(qpId) || !truthy(assignmentId)) throw badRequest('qp_id and assignment_id are required')
   if (!Array.isArray(corrections) || !corrections.length) throw badRequest('corrections (non-empty array) is required')
 
+  // Parsed on upload: the stored copy first (text and marks, D5), then any students' rows below.
+  const paper = await storedPaper(assignmentId, qpId, caller)
+  const stored = paper ? await updateStoredQuestions(paper, corrections, caller) : null
+
   const roster = await classRoster(qpId, assignmentId)
   const resolve = ownerResolver()
   const now = isoNaive()
@@ -214,11 +294,14 @@ export async function submitQuestionCorrections(body, caller) {
     const subpart = c.subpart ?? null
     const text = c.corrected_question
     const isLatex = truthy(c.is_latex ?? false)
+    // Marks edits exist only for stored papers (validated by mergeEdits above).
+    const marks = stored && Object.hasOwn(c, 'corrected_max_marks') ? c.corrected_max_marks : undefined
+    const hasText = !(isMissing(text) || pyStr(text).trim() === '')
     if (isMissing(questionNumber)) {
       errors.push('Missing question_number in correction')
       continue
     }
-    if (isMissing(text) || pyStr(text).trim() === '') {
+    if (!hasText && marks === undefined) {
       errors.push(`corrected_question is required for question_number ${pyStr(questionNumber)}`)
       continue
     }
@@ -233,19 +316,22 @@ export async function submitQuestionCorrections(body, caller) {
         const details = await studentRows(studentId, { assignmentId, qpId, questionNumber, type: 'notSummary' })
         for (const item of details) {
           if (truthy(subpart) && item.subpart !== subpart) continue
+          const sets = ['question_reviewed_by = :rb', 'question_reviewed_at = :ra', 'updated_at = :ua']
+          const values = { ':rb': caller.user_id, ':ra': now, ':ua': now, ':qn': questionNumber }
+          if (hasText) {
+            sets.unshift('question = :q', 'question_is_latex = :il')
+            values[':q'] = text
+            values[':il'] = isLatex
+          }
+          if (marks !== undefined && marks !== null && marks !== '') {
+            sets.push('max_marks = :mm')
+            values[':mm'] = Number(marks)
+          }
           await updateRow(item.evaluation_id, {
-            UpdateExpression:
-              'SET question = :q, question_is_latex = :il, question_reviewed_by = :rb, question_reviewed_at = :ra, updated_at = :ua',
+            UpdateExpression: `SET ${sets.join(', ')}`,
             ConditionExpression: '#qn = :qn',
             ExpressionAttributeNames: { '#qn': 'question_number' },
-            ExpressionAttributeValues: {
-              ':q': text,
-              ':il': isLatex,
-              ':rb': caller.user_id,
-              ':ra': now,
-              ':ua': now,
-              ':qn': questionNumber,
-            },
+            ExpressionAttributeValues: values,
           })
           recordsUpdated += 1
         }
@@ -263,8 +349,12 @@ export async function submitQuestionCorrections(body, caller) {
     total_records_updated: total,
     success: errors.length === 0,
   }
+  if (stored) {
+    response.stored_updated = stored.changed
+    response.schema_written = stored.schema.written
+  }
   if (errors.length) response.errors = errors
-  if (total === 0) {
+  if (total === 0 && !stored?.changed) {
     response.message = 'No question records were updated'
     return reply(404, response)
   }

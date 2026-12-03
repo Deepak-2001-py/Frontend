@@ -12,9 +12,28 @@
       ]
     },
     {
+      "Sid": "QuestionPaperSchemaFiles",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QP_Rubric/*/QP_schemas/*",
+        "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QPRubricWithAnswers/*/QP_schemas/*"
+      ]
+    },
+    {
+      "Sid": "ReparseChecksTheQuestionPaperExists",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QP_Rubric/*/QP_pdfs/*"
+    },
+    {
       "Sid": "ProfilePhotos",
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
       "Resource": "arn:aws:s3:::PROFILE_PHOTO_BUCKET/profile-photos/*"
     },
     {
@@ -22,6 +41,12 @@
       "Effect": "Allow",
       "Action": "sqs:SendMessage",
       "Resource": "arn:aws:sqs:eu-north-1:ACCOUNT_ID:GRADER_QUEUE_NAME"
+    },
+    {
+      "Sid": "ReparseThroughTheJsonifierQueue",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:eu-north-1:ACCOUNT_ID:JSONIFIER_QUEUE_NAME"
     }
   ]
 }

@@ -58,3 +58,7 @@ services:
         sync: false
       - key: GRADING_QUEUE_URL      # the grader's SQS queue ("Start grading")
         sync: false
+      - key: QP_PARSE_DRIVER        # "Try again" on a question paper: a message to the jsonifier queue
+        value: sqs
+      - key: QP_PARSE_QUEUE_URL     # the jsonifier's SQS queue URL
+        sync: false

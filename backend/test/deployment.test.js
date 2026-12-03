@@ -97,6 +97,19 @@ describe('deployment switch → drivers', () => {
     assert.equal(c.drivers.secrets, 'env')
   })
 
+  test('hybrid is Supabase only: DB_DRIVER can not switch it to DynamoDB', () => {
+    const env = { AI_DRIVER: 'canned', GRADING_DRIVER: 'log', SUPABASE_DB_URL: 'postgresql://u:p@db.example:5432/postgres' }
+    assert.match(
+      loadConfig({ deployment: 'hybrid', env: { ...env, DB_DRIVER: 'dynamodb' } }).error,
+      /deployment "hybrid" uses the Supabase database only; DB_DRIVER=dynamodb is not allowed/,
+    )
+    assert.equal(loadConfig({ deployment: 'hybrid', env: { ...env, DB_DRIVER: 'postgres' } }).drivers.db, 'postgres')
+    // The all-AWS target keeps its choice.
+    const aws = loadConfig({ deployment: 'aws', env: { DB_DRIVER: 'dynamodb', AI_DRIVER: 'canned', GRADING_DRIVER: 'log' } })
+    assert.equal(aws.error, undefined)
+    assert.equal(aws.drivers.db, 'dynamodb')
+  })
+
   test('the in-process databases are refused in production', () => {
     assert.match(loadConfig({ env: { DB_DRIVER: 'pglite' } }).error, /DB_DRIVER=pglite is for local development only/)
     assert.match(loadConfig({ env: { DB_DRIVER: 'memory' } }).error, /DB_DRIVER=memory is for local development only/)
@@ -105,7 +118,7 @@ describe('deployment switch → drivers', () => {
   test('secrets: env needs the value itself, not a Secrets Manager ARN', () => {
     const c = loadConfig({
       deployment: 'hybrid',
-      env: { JWT_SECRET: '', JWT_SECRET_ARN: 'arn:aws:secretsmanager:eu-north-1:1:secret:x', DB_DRIVER: 'dynamodb', AI_DRIVER: 'canned', GRADING_DRIVER: 'log' },
+      env: { JWT_SECRET: '', JWT_SECRET_ARN: 'arn:aws:secretsmanager:eu-north-1:1:secret:x', SUPABASE_DB_URL: 'postgresql://u:p@db.example:5432/postgres', AI_DRIVER: 'canned', GRADING_DRIVER: 'log' },
     })
     assert.match(c.error, /JWT_SECRET is required \(deployment providers\.secrets: env/)
   })

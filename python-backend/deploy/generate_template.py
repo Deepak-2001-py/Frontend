@@ -343,6 +343,18 @@ Resources:
 """
 
 
+DATABASE_PARAM = """  DatabaseProvider:
+    Type: String
+    Default: ''
+    AllowedValues: ['', dynamodb, supabase]
+    Description: 'Database for the pipeline workers (grading rows, question-paper parse state): dynamodb or supabase. Empty = follow config/app.yaml (deployment: aws | hybrid).'
+"""
+HYBRID_DATABASE_PARAM = """  DatabaseProvider:
+    Type: String
+    Default: supabase
+    AllowedValues: [supabase]
+    Description: 'Hybrid deployment: Supabase only. The workers have no DynamoDB permission.'
+"""
 PIPELINE_PARAMS = """  PipelineBucketName:
     Type: String
     Default: ''
@@ -355,7 +367,7 @@ PIPELINE_PARAMS = """  PipelineBucketName:
     Type: String
     Default: ''
     AllowedValues: ['', dynamodb, supabase]
-    Description: 'Grading table for the grader: dynamodb or supabase. Empty = follow config/app.yaml (deployment: aws | hybrid).'
+    Description: 'Database for the pipeline workers (grading rows, question-paper parse state): dynamodb or supabase. Empty = follow config/app.yaml (deployment: aws | hybrid).'
   SupabaseUrl:
     Type: String
     Default: ''
@@ -364,7 +376,7 @@ PIPELINE_PARAMS = """  PipelineBucketName:
     Type: String
     Default: ''
     NoEcho: true
-    Description: 'Supabase service-role key (database: supabase); its grants are limited by backend/sql/003_supabase_access.sql.'
+    Description: 'Supabase service-role key (database: supabase); its grants are limited by backend/sql/003_supabase_access.sql and 005_qp_parse_access.sql.'
   GradeOnUpload:
     Type: String
     Default: 'true'
@@ -461,17 +473,21 @@ def render(functions=None, pipeline_only=False):
     parameters, session secret or photo bucket), for the hybrid deployment."""
     functions = FUNCTIONS if functions is None else functions
     if pipeline_only:
-        functions = {n: s for n, s in functions.items() if kind(s) == 'worker'}
+        # Hybrid is Supabase only (config/app.yaml deployments.hybrid): the workers get no DynamoDB
+        # permission at all, and DatabaseProvider accepts only supabase (see HYBRID_DATABASE_PARAM).
+        functions = {n: {**s, 'aws': [a for a in s['aws'] if a != 'dynamodb'], 'tables': []}
+                     for n, s in functions.items() if kind(s) == 'worker'}
     names = list(functions)
     workers = {n: s for n, s in functions.items() if kind(s) == 'worker'}
     header = PIPELINE_HEADER if pipeline_only else HEADER
     if workers:
-        params = PIPELINE_PARAMS + ''.join(
+        pipeline_params = PIPELINE_PARAMS.replace(DATABASE_PARAM, HYBRID_DATABASE_PARAM) if pipeline_only else PIPELINE_PARAMS
+        params = pipeline_params + ''.join(
             f"  {p}:\n    Type: String\n    Default: ''\n    Description: SQS queue (ARN) of S3 events feeding this worker. Empty = no mapping.\n"
             for p in queue_params(functions))
         conditions = ("  HasPipeline: !Not [!Equals [!Ref PipelineBucketName, '']]\n"
-                      "  UsesDynamoDB: !Not [!Equals [!Ref DatabaseProvider, supabase]]\n"
-                      "  PipelineQueuesOn: !Equals [!Ref PipelineQueuesEnabled, 'true']\n"
+                      + ('' if pipeline_only else "  UsesDynamoDB: !Not [!Equals [!Ref DatabaseProvider, supabase]]\n")
+                      + "  PipelineQueuesOn: !Equals [!Ref PipelineQueuesEnabled, 'true']\n"
                       + ''.join(f"  Has{p}: !Not [!Equals [!Ref {p}, '']]\n" for p in queue_params(functions)))
         header = header.replace('\nConditions:\n', '\n' + params + '\nConditions:\n', 1)
         header = header.replace('\nGlobals:\n', conditions + '\nGlobals:\n', 1)
@@ -503,6 +519,17 @@ def render(functions=None, pipeline_only=False):
                            '          - Effect: Allow\n            Action: [s3:PutObject, s3:GetObject]\n'
                            '            Resource: !Sub arn:aws:s3:::${UploadBucketName}/*\n')
     if workers:
+        # The API writes the question-paper schema files on edit / confirm (QP_PARSE_PLAN.md D2).
+        out += optional_policy(
+            'QpSchemaPolicy', 'HasPipeline', 'qp-schema-files', [n for n, s in functions.items() if s.get('qp_schema_writer')],
+            '          - Effect: Allow\n            Action: [s3:PutObject, s3:GetObject]\n'
+            '            Resource:\n'
+            '              - !Sub arn:aws:s3:::${PipelineBucketName}/${PipelineRoot}/teachers/QP_Rubric/*\n'
+            '              - !Sub arn:aws:s3:::${PipelineBucketName}/${PipelineRoot}/teachers/QPRubricWithAnswers/*\n'
+            '          - Effect: Allow  # lets a missing key answer 404 instead of 403\n'
+            '            Action: s3:ListBucket\n'
+            '            Resource: !Sub arn:aws:s3:::${PipelineBucketName}\n'
+            '            Condition:\n              StringLike:\n                s3:prefix: !Sub ${PipelineRoot}/teachers/*\n')
         out += optional_policy(
             'PipelinePolicy', 'HasPipeline', 'pipeline', [n for n, s in workers.items() if s.get('s3_bucket_param')],
             '          - Effect: Allow\n            Action: [s3:GetObject, s3:PutObject]\n'

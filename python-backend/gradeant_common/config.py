@@ -32,7 +32,7 @@ SUPPORTED = {
     'upload': {'student': _EVERYONE, 'teacher': _TEACHERS, 'answer': _TEACHERS},
     'workflow': {
         **{op: _TEACHERS for op in (
-            'listAssignments', 'getAssignment', 'createAssignment', 'getParsedQuestions', 'confirmQuestions',
+            'listAssignments', 'getAssignment', 'createAssignment', 'getParsedQuestions', 'markQpUploaded', 'reparseQuestionPaper', 'confirmQuestions',
             'setGradingMethod', 'getRubric', 'approveRubric', 'startGrading', 'getGradingRun', 'listSubmissions',
             'listFlagged', 'acceptFlagged', 'publishGrades', 'remindStudent', 'askAssistant', 'getGradingQueue',
             'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',
@@ -229,11 +229,18 @@ def database():
     """'dynamodb' or 'supabase' for the grading table. DATABASE_PROVIDER wins (set it on the grader
     Lambda to switch without rebuilding the layer); otherwise app.yaml in production; else dynamodb."""
     override = env('DATABASE_PROVIDER')
-    if override:
-        if override not in PROVIDERS['database']:
-            raise RuntimeError(f'DATABASE_PROVIDER must be one of {", ".join(PROVIDERS["database"])} (got "{override}")')
-        return override
-    return providers()['database'] if is_production() else 'dynamodb'
+    if override and override not in PROVIDERS['database']:
+        raise RuntimeError(f'DATABASE_PROVIDER must be one of {", ".join(PROVIDERS["database"])} (got "{override}")')
+    if not is_production():
+        return override or 'dynamodb'
+    chosen = providers()['database']
+    if chosen == 'supabase':
+        # A Supabase deployment (deployment: hybrid) is Supabase ONLY: nothing may fall back to DynamoDB.
+        if override and override != 'supabase':
+            name = app_config().get('deployment', DEFAULT_DEPLOYMENT)
+            raise RuntimeError(f'deployment "{name}" uses the Supabase database only; DATABASE_PROVIDER={override} is not allowed')
+        return 'supabase'
+    return override or chosen
 
 
 @functools.lru_cache(maxsize=None)

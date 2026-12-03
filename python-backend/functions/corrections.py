@@ -10,8 +10,9 @@ Same behaviour as backend/src/services/correction.service.js.
 import datetime
 import json
 
-from gradeant_common import dynamo, grading
+from gradeant_common import dynamo, grading, qp_questions
 from gradeant_common.dispatch import operations
+from gradeant_common.pipeline import PipelineInputError, qp_schema
 from gradeant_common.http import ApiError, create_response
 from gradeant_common.ownership import RANK, can_manage, first_owner, owner_resolver, rank
 
@@ -142,6 +143,59 @@ def submit_answer_corrections(body, caller):
     return create_response(207 if errors else 200, response)
 
 
+def _stored_paper(assignment_id, qp_id, caller):
+    """The assignment when its paper was parsed on upload and the caller may manage it; else None."""
+    item = dynamo.from_dynamo(dynamo.table('assignments').get_item(Key={'assignment_id': assignment_id}).get('Item'))
+    if not item or item.get('qp_id') != qp_id or not isinstance(item.get('questions'), list) or not item['questions']:
+        return None
+    if not can_manage(caller, assignment_id, item.get('teacher_id')):
+        raise ApiError(403, 'This assignment belongs to a different teacher.')
+    return item
+
+
+def _update_stored_questions(paper, corrections, caller):
+    """Text / marks edits on the stored questions (optimistic on questions_version, one retry),
+    then the grader's files (D2). → (changed, written)"""
+    table = dynamo.table('assignments')
+    item = paper
+    for attempt in range(2):
+        if qp_questions.qp_state(item)['qp_status'] == 'qp_parsing':
+            raise ApiError(409, 'The question paper is being read again; wait for it to finish.')
+        at = _now()
+        try:
+            questions, changed = qp_schema.merge_edits(item['questions'], corrections, reviewer=caller['user_id'], now=at)
+        except PipelineInputError as e:
+            raise ApiError(400, str(e)) from None
+        version = item.get('questions_version')
+        values = {':q': questions, ':v1': int(version or 0) + 1, ':t': at, ':u': caller['user_id'],
+                  ':n': len(questions), ':m': qp_schema.total_marks(questions)}
+        condition = 'attribute_not_exists(questions_version)'
+        if version is not None:
+            condition = 'questions_version = :v0'
+            values[':v0'] = version
+        try:
+            table.update_item(
+                Key={'assignment_id': item['assignment_id']},
+                UpdateExpression='SET questions = :q, questions_version = :v1, questions_edited_at = :t, '
+                                 'questions_edited_by = :u, question_count = :n, total_marks = :m',
+                ConditionExpression=condition, ExpressionAttributeValues=dynamo.to_dynamo(values))
+        except Exception as e:  # noqa: BLE001
+            if not dynamo.is_conditional_check_failed(e) or attempt == 1:
+                raise
+            item = dynamo.from_dynamo(table.get_item(Key={'assignment_id': item['assignment_id']}).get('Item'))
+            continue
+        try:
+            written = qp_questions.write_schema_files(item, questions)
+        except Exception:  # noqa: BLE001 — the edit is saved; Confirm writes the files again
+            raise ApiError(502, "Saved, but the grading files couldn't be updated. Confirm the questions to retry.") from None
+        if written['written']:
+            table.update_item(Key={'assignment_id': item['assignment_id']},
+                              UpdateExpression='SET qp_schema_complete = :c, qp_schema_written_at = :t',
+                              ExpressionAttributeValues={':c': written['complete'], ':t': at})
+        return changed, written['written']
+    raise ApiError(409, 'The questions changed while saving; reload and try again.')
+
+
 def get_questions_for_correction(body, caller):
     """One canonical copy of each question's parsed text, so the teacher reviews it once."""
     if caller['role'] not in ('teacher', 'admin'):
@@ -149,6 +203,21 @@ def get_questions_for_correction(body, caller):
     qp_id, assignment_id = body.get('qp_id'), body.get('assignment_id')
     if not qp_id or not assignment_id:
         raise ApiError(400, 'qp_id and assignment_id are required')
+
+    paper = _stored_paper(assignment_id, qp_id, caller)
+    if paper:
+        questions = [{
+            'question_number': q.get('question_number'),
+            'subpart': q.get('subpart'),
+            'question': q.get('question'),
+            'is_latex': q.get('is_latex', False),
+            'max_marks': q.get('max_marks'),
+            'ocr_confidence': q.get('ocr_confidence'),
+            'question_reviewed': bool(q.get('question_reviewed_at')),
+            'question_reviewed_by': q.get('question_reviewed_by'),
+            'question_reviewed_at': q.get('question_reviewed_at'),
+        } for q in paper['questions']]
+        return create_response(200, {'qp_id': qp_id, 'assignment_id': assignment_id, 'questions': questions})
 
     roster = grading.summary_rows(assignment_id, qp_id)
     if caller['role'] == 'teacher':
@@ -191,6 +260,10 @@ def submit_question_corrections(body, caller):
     if not isinstance(corrections, list) or not corrections:
         raise ApiError(400, 'corrections (non-empty array) is required')
 
+    # Parsed on upload: the stored copy first (text and marks, D5), then any students' rows below.
+    paper = _stored_paper(assignment_id, qp_id, caller)
+    stored = _update_stored_questions(paper, corrections, caller) if paper else None
+
     roster = grading.summary_rows(assignment_id, qp_id)
     resolve = owner_resolver()
     now = _now()
@@ -202,10 +275,12 @@ def submit_question_corrections(body, caller):
         subpart = c.get('subpart')
         text = c.get('corrected_question')
         is_latex = bool(c.get('is_latex', False))
+        marks = c.get('corrected_max_marks') if stored and 'corrected_max_marks' in c else None
+        has_text = not (text is None or str(text).strip() == '')
         if question_number is None:
             errors.append('Missing question_number in correction')
             continue
-        if text is None or str(text).strip() == '':
+        if not has_text and marks is None:
             errors.append(f'corrected_question is required for question_number {question_number}')
             continue
 
@@ -222,13 +297,20 @@ def submit_question_corrections(body, caller):
                                                  question_number=question_number, type='notSummary'):
                     if subpart and item.get('subpart') != subpart:
                         continue
+                    sets = ['question_reviewed_by = :rb', 'question_reviewed_at = :ra', 'updated_at = :ua']
+                    values = {':rb': caller['user_id'], ':ra': now, ':ua': now, ':qn': question_number}
+                    if has_text:
+                        sets[:0] = ['question = :q', 'question_is_latex = :il']
+                        values.update({':q': text, ':il': is_latex})
+                    if marks not in (None, ''):
+                        sets.append('max_marks = :mm')
+                        values[':mm'] = dynamo.to_dynamo(float(marks) if not float(marks).is_integer() else int(float(marks)))
                     grading.update_row(
                         item['evaluation_id'],
-                        UpdateExpression='SET question = :q, question_is_latex = :il, question_reviewed_by = :rb, question_reviewed_at = :ra, updated_at = :ua',
+                        UpdateExpression='SET ' + ', '.join(sets),
                         ConditionExpression='#qn = :qn',
                         ExpressionAttributeNames={'#qn': 'question_number'},
-                        ExpressionAttributeValues={':q': text, ':il': is_latex, ':rb': caller['user_id'], ':ra': now,
-                                                   ':ua': now, ':qn': question_number},
+                        ExpressionAttributeValues=values,
                     )
                     records_updated += 1
             except Exception as e:  # noqa: BLE001 — reported per student, like the original
@@ -242,9 +324,11 @@ def submit_question_corrections(body, caller):
         'total_records_updated': total,
         'success': not errors,
     }
+    if stored:
+        response['stored_updated'], response['schema_written'] = stored
     if errors:
         response['errors'] = errors
-    if total == 0:
+    if total == 0 and not (stored and stored[0]):
         response['message'] = 'No question records were updated'
         return create_response(404, response)
     return create_response(207 if errors else 200, response)

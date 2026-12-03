@@ -48,5 +48,27 @@ def regrade_job(record):
     return None
 
 
+def receive_count(record):
+    """How many times SQS has delivered this message (1 on the first try)."""
+    try:
+        return max(1, int(((record or {}).get('attributes') or {}).get('ApproximateReceiveCount', 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+QP_PARSE_TYPE = 'parse_qp'
+
+
+def qp_parse_job(record):
+    """{"type": "parse_qp", "assignment_id", "qp_id"} (the API's re-parse button), else None."""
+    try:
+        body = json.loads(record['body'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if isinstance(body, dict) and body.get('type') == QP_PARSE_TYPE and 'Records' not in body:
+        return body
+    return None
+
+
 def batch_response(failed_message_ids):
     return {'batchItemFailures': [{'itemIdentifier': m} for m in failed_message_ids]}

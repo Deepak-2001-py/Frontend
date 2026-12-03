@@ -341,8 +341,15 @@ storage **512 MB**, Timeout **15 min** → Save.
 | `PIPELINE_ROOT` | `Data_warehouse` |
 | `GEMINI_API_KEY` | your Gemini key |
 | `GEMINI_MODEL` | `gemini-3.5-flash-preview` |
+| `DATABASE_PROVIDER` | `supabase` |
+| `SUPABASE_URL` | `https://dlbjcqrnnbyguewgwntz.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | the service_role key from §0 |
+| `QP_PARSE_MAX_ATTEMPTS` | `2` (keep it below the queue's **Maximum receives 3**) |
 
-The jsonifier doesn't touch the database, so it gets no Supabase settings.
+The jsonifier writes to the database only when it reads a **question paper**: it stores the
+questions on the assignment through the two functions in `backend/sql/004_qp_parse.sql`, which
+the service_role key may call and nothing else on `gradeant.assignments` (`005`). Hybrid is
+Supabase only: never set `DATABASE_PROVIDER=dynamodb` here.
 
 ### C4. Permissions
 Role → **Create inline policy → JSON** (replace `ACCOUNT_ID` and `JSONIFIER_QUEUE`), name
@@ -369,9 +376,19 @@ Role → **Create inline policy → JSON** (replace `ACCOUNT_ID` and `JSONIFIER_
 
 Set log retention on `/aws/lambda/gradeant-jsonifier` to 14 days, as in B5.
 
+Reading question papers needs nothing more: `QP_pdfs/` and `QP_schemas/` are inside
+`Data_warehouse/*`, and Supabase is reached over HTTPS.
+
 ### C5. Test before connecting
 - `{ "Records": [] }` → `{"batchItemFailures": []}`
 - the `skip-file` event from B6 → log line `jsonifier: skipped (not a student answer sheet)`
+- question paper (only after Supabase has `004`/`005`, E1, and **before** the C7 question-paper
+  notification exists): upload any small PDF to
+  `Data_warehouse/teachers/QP_Rubric/nope__nope/QP_pdfs/nope.pdf`, then a test event with one
+  record whose `body` is `{"type":"parse_qp","assignment_id":"nope","qp_id":"nope"}` →
+  `jsonifier: skipped (question paper missing)` and `{"batchItemFailures": []}`. That line
+  proves S3 **and** Supabase work (no assignment `nope` exists, so nothing is changed). Without
+  the file it stops earlier at `skipped (question paper PDF is gone)`. Delete the test PDF after.
 
 ### C6. Move the queue trigger
 1. Old jsonifier (`excute_jsonifier`) → Configuration → Triggers → its SQS trigger → **Edit →
@@ -394,8 +411,22 @@ it matches. Otherwise create:
 The same validation error and fix apply as in B8, with the jsonifier queue ARN and Sid
 `S3SendsAnswerPdfs`.
 
-The two notifications don't overlap (`.pdf` vs `.json`). The jsonifier's own `.txt` working files
-trigger nothing.
+Then create a **second** one for the teachers' question papers (QP parse on upload):
+
+| Field | Value |
+|---|---|
+| Name | `qp-pdf-to-jsonifier` |
+| Prefix | `Data_warehouse/teachers/QP_Rubric/` |
+| Suffix | `.pdf` |
+| Event types | All object create events |
+| Destination | SQS queue → `JSONIFIER_QUEUE` |
+
+The queue's access policy from above already covers it if its statement is scoped to the bucket
+ARN (the usual case). If it is scoped to a prefix, add a matching statement for this one.
+
+None of the notifications overlap: student `.pdf`, teacher question-paper `.pdf`
+(`QP_Rubric/` only, so solution PDFs under `QPRubricWithAnswers/` don't trigger), and `.json`
+for the grader. The jsonifier's own `.txt` and schema files trigger nothing.
 
 ### C8. Connect the browser upload (Render + bucket CORS)
 1. `gradeant-render` user policy: `s3:PutObject` on
@@ -424,6 +455,103 @@ trigger nothing.
 
 If the browser shows a **CORS error** on upload, the origin in C8.2 doesn't match the site
 address exactly (no trailing `/`).
+
+---
+
+## Part E: question papers read on upload (update, Dec 2026)
+
+Do this on the **already running** deployment, in this order. Each step says why its place
+matters. **Don't push / merge the code to the branch Render and Netlify deploy from until E7 and
+E8.1 are done:** they redeploy on push, and before then *Confirm* can't write the schema files
+(AccessDenied) and new uploads would wait on "reading…" for a worker that isn't connected yet. Plan: `python-backend/QP_PARSE_PLAN.md`. Cost: no new Lambda, queue, layer or secret;
+one Gemini Flash call per uploaded question paper.
+
+### E1. Supabase: the two parse functions (first: the new worker calls them)
+In `backend/`, with `SUPABASE_DB_URL` = Supabase → Connect → **Session pooler** URI:
+```
+npm run sql:apply
+```
+It applies only files it hasn't applied before (`004_qp_parse.sql`, `005_qp_parse_access.sql`);
+add `--dry-run` first to see the list.
+Without the CLI: Supabase → **SQL Editor** → paste `004`, Run, then `005`, Run.
+
+Check in the SQL Editor:
+```sql
+select gradeant.assignment_qp_parse_begin('nope','nope','x','t');   -- {"result": "missing"}
+```
+
+### E2. Build (already done 3 Dec 2026)
+`python build.py --verify` in `python-backend/` → `dist/`. The **deps layer is unchanged**
+(`google-genai==3.4.0`, same pin as deployed): don't re-upload `layer-gradeant-pipeline-deps.zip`.
+
+### E3. New shared-code layer version (before the function code that imports it)
+**Lambda → Layers → `gradeant-python-common` → Create version** → upload
+`dist/layer-gradeant-python-common.zip` (≈ 50 KB), arm64, Python 3.13.
+Then **both** `gradeant-jsonifier` and `gradeant-grader` → **Layers → Edit** →
+`gradeant-python-common` → the new version → Save. (The grader doesn't use the new code, but
+both on one version keeps updates simple.)
+
+### E4. Jsonifier code
+`gradeant-jsonifier` → **Code → Upload from → .zip file** → `dist/gradeant-jsonifier.zip` → Save.
+
+### E5. Jsonifier environment
+Add the four new rows from C3: `DATABASE_PROVIDER=supabase`, `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `QP_PARSE_MAX_ATTEMPTS=2`. Check `APP_ENV=production` and
+`AWS_DATA_REGION=eu-north-1` are there. Timeout stays 15 min, memory 2048 MB.
+
+### E6. Test the worker before connecting S3
+Run the third test in C5 (test PDF under `nope__nope`, then the `parse_qp` event for `nope`).
+It must log `skipped (question paper missing)`. Any `message failed` means E1 or E5 is wrong (see
+the `detail` in the log line): fix it before E7. Delete the test PDF afterwards (before E7, so it
+never triggers a parse).
+
+### E7. S3 → jsonifier for question papers
+Create `qp-pdf-to-jsonifier` as in C7. From now on every question-paper upload is read
+automatically.
+
+### E8. Render: re-parse button and schema writes
+1. **IAM → Users → `gradeant-render` → its policy → Edit (JSON)**: add the three new statements
+   from `backend/deploy/render-iam-policy.json` (replace `PIPELINE_BUCKET`, `ACCOUNT_ID`,
+   `JSONIFIER_QUEUE_NAME`):
+   - `QuestionPaperSchemaFiles`: `s3:PutObject` on `…/QP_Rubric/*/QP_schemas/*` and
+     `…/QPRubricWithAnswers/*/QP_schemas/*` (confirming questions writes the schema the
+     grader reads)
+   - `ReparseChecksTheQuestionPaperExists`: `s3:GetObject` on `…/QP_Rubric/*/QP_pdfs/*`
+     (**Try again** checks the PDF is there before sending)
+   - `ReparseThroughTheJsonifierQueue`: `sqs:SendMessage` on the jsonifier queue
+2. **Render → `gradeant-api` → Environment**: `QP_PARSE_DRIVER=sqs`,
+   `QP_PARSE_QUEUE_URL` = the jsonifier queue **URL** (not the ARN). Save; Render redeploys.
+3. Now push / merge the code: Render (API) and Netlify (web) redeploy from the same commit, so
+   the Review step shows the new states. If `QP_PARSE_QUEUE_URL` is still empty, the API starts
+   anyway and only hides **Try again**.
+
+### E9. Re-read the live assignment `A-578776feb0`
+Either click **Try again** on its Review step, or from `python-backend/` with AWS credentials
+that can list/read the bucket and send to the queue:
+```
+python tools/reparse_qp.py --assignment A-578776feb0 --bucket assignmentgrader                  # dry run
+python tools/reparse_qp.py --assignment A-578776feb0 --bucket assignmentgrader --send --queue-url <jsonifier queue URL>
+```
+The tool refuses migrated assignments (`ass_123`, `ASG01`, `assignment_3`, `assignments_4`):
+they keep their questions from the grading rows.
+
+### E10. Test end to end
+1. CloudWatch `/aws/lambda/gradeant-jsonifier`: `jsonifier: question paper parsed`
+   with `questions=N`. S3 has `<qp>_schema_answer.txt` under `QP_Rubric/…/QP_schemas/QP_schemas_answers/`
+   and `<qp>_schema.json` under **both** `QP_Rubric/` and `QPRubricWithAnswers/`.
+2. Supabase → `gradeant.assignments` → that row: `qp_status = qp_parsed`, `questions` filled.
+3. On the site: create an assignment → upload a question paper → the Review step shows the
+   questions within about a minute → fill any missing marks → **Confirm** → a student uploads an
+   answer sheet → it is graded.
+4. `Jsonifier-dlq` stays at 0. Optional: CloudWatch Logs metric filter on
+   `"question paper parse failed"` → alarm (free).
+
+### E11. Rollback
+- **Fast, no deploy:** delete or disable `qp-pdf-to-jsonifier`, set Render
+  `QP_PARSE_DRIVER=log`. New assignments go back to getting questions from grading rows.
+- **Code:** re-select the previous `gradeant-python-common` version on both functions and
+  upload the previous jsonifier zip; redeploy the previous Render / Netlify deploy. The stored
+  questions are ignored by old code and the SQL functions are additive: no data cleanup.
 
 ---
 

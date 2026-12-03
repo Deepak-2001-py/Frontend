@@ -152,6 +152,8 @@ permissions:
     getAssignment: [teacher, admin]
     createAssignment: [teacher, admin]
     getParsedQuestions: [teacher, admin]
+    markQpUploaded: [teacher, admin]
+    reparseQuestionPaper: [teacher, admin]
     confirmQuestions: [teacher, admin]
     setGradingMethod: [teacher, admin]
     getRubric: [teacher, admin]

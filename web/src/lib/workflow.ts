@@ -35,11 +35,32 @@ export interface Assignment {
 
 export interface ParsedQuestion {
   question_number: string | number
-  subpart?: string
-  question?: string
-  max_marks?: number
-  ocr_confidence?: number
+  subpart?: string | null
+  question?: string | null
+  /** null: the paper shows no marks for it — the teacher fills them in before confirming. */
+  max_marks?: number | null
+  ocr_confidence?: number | null
   question_reviewed?: boolean
+}
+
+/** Why the question paper couldn't be read (a fixed message from the server, never PDF text). */
+export interface QpParseError {
+  code: 'unreadable' | 'too_large' | 'structure_locked' | 'internal' | 'timeout' | string
+  message?: string
+}
+
+export interface ParsedQuestions {
+  qp_status?: QpStatus
+  qp_parse_error?: QpParseError | null
+  questions?: ParsedQuestion[]
+  paper_total?: number
+  /** qp_parse: read from the uploaded paper · grading_rows: older assignments, from students' answers. */
+  source?: 'qp_parse' | 'grading_rows' | null
+  marks_complete?: boolean
+  editable_structure?: boolean
+  /** "Try again" can re-read the uploaded PDF without a new upload. */
+  reparse_available?: boolean
+  qp_parsed_at?: string | null
 }
 
 export interface RubricItem {
@@ -137,11 +158,15 @@ export const createAssignment = (input: { title: string; class_name: string; due
   workflowRequest<{ assignment_id: string; qp_id: string }>('createAssignment', input)
 
 export const getParsedQuestions = (assignmentId: string, force = false) =>
-  workflowRequest<{ qp_status?: QpStatus; questions?: ParsedQuestion[]; paper_total?: number }>(
-    'getParsedQuestions',
-    { assignment_id: assignmentId },
-    force,
-  )
+  workflowRequest<ParsedQuestions>('getParsedQuestions', { assignment_id: assignmentId }, force)
+
+/** Right after the question paper upload: the server shows it as being read straight away. */
+export const markQpUploaded = (assignmentId: string) =>
+  workflowRequest<{ ok: boolean; qp_status?: QpStatus }>('markQpUploaded', { assignment_id: assignmentId })
+
+/** "Try again": the server reads the already-uploaded PDF once more. */
+export const reparseQuestionPaper = (assignmentId: string) =>
+  workflowRequest<{ ok: boolean; qp_status?: QpStatus }>('reparseQuestionPaper', { assignment_id: assignmentId })
 
 export const confirmQuestions = (assignmentId: string) =>
   workflowRequest<{ ok: boolean }>('confirmQuestions', { assignment_id: assignmentId })

@@ -15,13 +15,17 @@ import {
   confirmQuestions,
   createAssignment,
   getAssignment,
+  getParsedQuestions,
   getRubric,
+  markQpUploaded,
+  reparseQuestionPaper,
   setGradingMethod,
   startGrading,
   type Assignment,
   type GradingMethod,
   type ParsedQuestion,
   type Persona,
+  type QpParseError,
   type RubricItem,
 } from '../../lib/workflow'
 
@@ -55,7 +59,7 @@ const STEPS: Record<GradingMethod, { key: StepKey; label: string }[]> = {
 }
 
 const LOW_CONFIDENCE = 0.9
-const qLabel = (q: { question_number: string | number; subpart?: string }) => `Q${q.question_number}${q.subpart ?? ''}`
+const qLabel = (q: { question_number: string | number; subpart?: string | null }) => `Q${q.question_number}${q.subpart ?? ''}`
 
 export default function CreateAssignment() {
   const { id } = useParams()
@@ -114,7 +118,9 @@ export default function CreateAssignment() {
           onCreated={(newId) => navigate(`/teacher/assignments/${encodeURIComponent(newId)}/setup?step=review`)}
         />
       )}
-      {a && stepKey === 'review' && <ReviewStep assignment={a} onError={(m) => show(m, 'danger')} onDone={() => go('method')} />}
+      {a && stepKey === 'review' && (
+        <ReviewStep assignment={a} onError={(m) => show(m, 'danger')} onDone={() => go('method')} onStatusChange={assignment.reload} />
+      )}
       {a && stepKey === 'method' && (
         <MethodStep
           assignment={a}
@@ -175,6 +181,8 @@ function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void;
       setProgress(0)
       // Same tagging the grading Lambda already expects from the old upload page.
       await uploadFiles({ uploadType: 'teacher', assignmentId: created.assignment_id, courseId: created.qp_id }, files, setProgress)
+      // Shows "reading…" at once. Not fatal: the server marks it itself when the upload arrives.
+      await markQpUploaded(created.assignment_id).catch(() => undefined)
       apiCache.clearPrefix('workflow:')
       onCreated(created.assignment_id)
     } catch (err) {
@@ -218,52 +226,123 @@ function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void;
   )
 }
 
-// ---- Step 2: review what OCR read (text + marks) ----
+// ---- Step 2: review what was read from the question paper (text + marks) ----
 
-function ReviewStep({ assignment, onDone, onError }: { assignment: Assignment; onDone: () => void; onError: (m: string) => void }) {
+/** Friendly copy per worker error code (python-backend functions/jsonifier.py QP_ERRORS). */
+const PARSE_ERROR_COPY: Record<string, string> = {
+  unreadable: "We couldn't find the questions in this PDF. Try again, or upload a clearer copy (a typed PDF works best).",
+  too_large: 'This PDF is too large to read. Upload a smaller file (under 20 MB).',
+  structure_locked:
+    "The new paper's questions don't match the one students have already answered, so the earlier questions were kept.",
+  timeout: 'Reading the question paper took too long. Try again.',
+  internal: 'Something went wrong while reading the question paper. Try again.',
+}
+const parseErrorCopy = (e?: QpParseError | null) => (e && PARSE_ERROR_COPY[e.code]) || e?.message || PARSE_ERROR_COPY.internal
+
+/** Poll fast at first (most papers take well under a minute), then back off. */
+const pollDelay = (elapsedMs: number) => (elapsedMs < 30_000 ? 3_000 : 10_000)
+
+const hasMarks = (m: unknown) => typeof m === 'number' && Number.isFinite(m) && m > 0
+/** An identical re-upload is skipped by the server (same file), so stop waiting for a new result. */
+const WAIT_LIMIT_MS = 120_000
+/** A paper still only "uploaded" after this long: the reader isn't running — offer the manual options. */
+const UPLOADED_LIMIT_MS = 180_000
+/** Wall clock for the waiting screen (re-read on every poll render, like the due-date helpers elsewhere). */
+const clock = () => Date.now()
+
+function ReviewStep({
+  assignment,
+  onDone,
+  onError,
+  onStatusChange,
+}: {
+  assignment: Assignment
+  onDone: () => void
+  onError: (m: string) => void
+  /** The paper's status moved on (e.g. reading → parsed): the page header refreshes its copy. */
+  onStatusChange?: () => void
+}) {
   const query = { qp_id: assignment.qp_id, assignment_id: assignment.assignment_id }
-  const questions = useAsync(
-    (force) =>
-      apiCache
-        .withCache(`questionCorrection:${query.qp_id}:${query.assignment_id}`, force, () =>
-          correctionRequest<{ questions?: ParsedQuestion[] }>({ operation: 'getQuestionsForCorrection', ...query }),
-        )
-        .then((d) => (Array.isArray(d?.questions) ? d.questions : [])),
-    [assignment.assignment_id],
-  )
-  const [edits, setEdits] = useState<Record<number, string>>({})
+  const paper = useAsync((force) => getParsedQuestions(assignment.assignment_id, force), [assignment.assignment_id])
+  const [edits, setEdits] = useState<Record<number, { text?: string; marks?: string }>>({})
   const [saving, setSaving] = useState<number | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [showAll, setShowAll] = useState(false)
-
-  const list = questions.data ?? []
-  // Saved this session — the correction API may not echo question_reviewed back.
+  const [retrying, setRetrying] = useState(false)
+  const [askReparse, setAskReparse] = useState(false)
+  // Set when this screen starts a new read (re-upload / try again): until the server reports a parse that
+  // finished after it, the old result on screen is not the answer.
+  const [waitingSince, setWaitingSince] = useState<number | null>(null)
+  // When this screen started waiting for a read (opened, or Try again / a new upload).
+  const [since, setSince] = useState(() => Date.now())
+  // Saved this session — the server may not echo question_reviewed back immediately.
   const [confirmed, setConfirmed] = useState<Set<number>>(new Set())
+
+  const data = paper.data
+  const list = data?.questions ?? []
+  const status = data?.qp_status
+  const now = clock()
+  const parsedAfterWait =
+    waitingSince === null ||
+    now - waitingSince > WAIT_LIMIT_MS ||
+    (data?.qp_parsed_at ? Date.parse(data.qp_parsed_at) >= waitingSince - 5_000 : false)
+  const failed = status === 'qp_parse_failed'
+  const notStarted = list.length === 0 && (status === 'qp_uploaded' || status === 'upload_requested')
+  const stuckUploaded = notStarted && waitingSince === null && now - since > UPLOADED_LIMIT_MS
+  const reading = !failed && !stuckUploaded && (status === 'qp_parsing' || notStarted || !parsedAfterWait)
+  const storedPaper = data?.source === 'qp_parse'
+
+  // Poll while the paper is being read; stop when it is parsed, failed, or the screen closes.
+  useEffect(() => {
+    if (status && status !== assignment.qp_status) onStatusChange?.()
+  }, [status, assignment.qp_status, onStatusChange])
+
+  useEffect(() => {
+    if (!reading || paper.loading) return
+    const t = window.setTimeout(() => paper.reload(true), pollDelay(Date.now() - since))
+    return () => clearTimeout(t)
+  }, [reading, since, paper])
+
   const lowConfidence = (q: ParsedQuestion) =>
-    q.ocr_confidence !== undefined && q.ocr_confidence < LOW_CONFIDENCE && !q.question_reviewed && !confirmed.has(list.indexOf(q))
+    typeof q.ocr_confidence === 'number' && q.ocr_confidence < LOW_CONFIDENCE && !q.question_reviewed && !confirmed.has(list.indexOf(q))
+  const missingMarks = (q: ParsedQuestion) => storedPaper && !hasMarks(q.max_marks)
   const marksTotal = list.reduce((s, q) => s + toNumber(q.max_marks), 0)
-  const needsAttention = list.filter(lowConfidence).length
-  const visible = showAll ? list : list.filter((q, i) => i < 4 || lowConfidence(q))
+  const needsAttention = list.filter((q) => lowConfidence(q) || missingMarks(q)).length
+  const visible = showAll ? list : list.filter((q, i) => i < 4 || lowConfidence(q) || missingMarks(q))
+
+  const refresh = () => {
+    apiCache.clearPrefix('questionCorrection:')
+    apiCache.clearPrefix('workflow:')
+    paper.reload(true)
+  }
 
   async function save(i: number) {
     const q = list[i]
-    const text = (edits[i] ?? q.question ?? '').trim()
+    const e = edits[i] ?? {}
+    const correction: Record<string, unknown> = { question_number: q.question_number, subpart: q.subpart ?? undefined }
+    const text = (e.text ?? q.question ?? '').trim()
     if (!text) return onError("Question text can't be empty.")
+    if (e.text !== undefined || !storedPaper || lowConfidence(q)) {
+      correction.corrected_question = text
+      correction.is_latex = false
+    }
+    if (e.marks !== undefined) {
+      const marks = Number(e.marks)
+      if (!e.marks.trim() || !Number.isFinite(marks) || marks <= 0 || marks > 1000) {
+        return onError(`Enter the marks for ${qLabel(q)} as a number above 0.`)
+      }
+      correction.corrected_max_marks = marks
+    }
     setSaving(i)
     try {
-      await correctionRequest({
-        operation: 'submitQuestionCorrections',
-        ...query,
-        corrections: [{ question_number: q.question_number, subpart: q.subpart, corrected_question: text, is_latex: false }],
-      })
-      apiCache.clearPrefix('questionCorrection:')
+      await correctionRequest({ operation: 'submitQuestionCorrections', ...query, corrections: [correction] })
       setConfirmed((c) => new Set(c).add(i))
       setEdits((ed) => {
         const next = { ...ed }
         delete next[i]
         return next
       })
-      questions.reload()
+      refresh()
     } catch (err) {
       onError(`Couldn't save ${qLabel(q)}: ${(err as Error).message}`)
     } finally {
@@ -283,56 +362,139 @@ function ReviewStep({ assignment, onDone, onError }: { assignment: Assignment; o
     }
   }
 
-  if (questions.loading && !questions.data) return <Spinner label="Reading the question paper…" />
-  if (questions.error) return <LoadError error={questions.error} onRetry={() => questions.reload()} />
-  if (list.length === 0) {
+  async function tryAgain() {
+    setRetrying(true)
+    setAskReparse(false)
+    try {
+      await reparseQuestionPaper(assignment.assignment_id)
+      setWaitingSince(Date.now())
+      setSince(Date.now())
+      setEdits({})
+      refresh()
+    } catch (err) {
+      onError(`Couldn't read the paper again: ${(err as Error).message}`)
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  if (paper.loading && !data) return <Spinner label="Loading the question paper…" />
+  if (paper.error && !data) return <LoadError error={paper.error} onRetry={() => paper.reload(true)} />
+
+  if (reading) {
+    const seconds = Math.round((now - since) / 1000)
     return (
-      <Card>
-        <Notice tone="brand">GradeAnt is still reading this question paper. This usually takes under a minute.</Notice>
-        <button type="button" className="ga-btn ga-btn-secondary" onClick={() => questions.reload()}>
-          Check again
-        </button>
+      <Card title="Reading the question paper">
+        <Spinner label="GradeAnt is reading the questions and marks from your PDF…" />
+        <p className="ga-muted">This usually takes under a minute.{seconds >= 10 ? ` (${seconds}s so far)` : ''} You can leave this page — it carries on.</p>
       </Card>
     )
   }
 
+  if (failed) {
+    return (
+      <Card title="We couldn't read this question paper">
+        <Notice tone="danger">{parseErrorCopy(data?.qp_parse_error)}</Notice>
+        {data?.reparse_available && (
+          <div className="ga-row" style={{ marginTop: 12 }}>
+            <button type="button" className="ga-btn ga-btn-primary" disabled={retrying} onClick={tryAgain}>
+              {retrying ? 'Starting…' : 'Try again'}
+            </button>
+          </div>
+        )}
+        <ReplacePaper
+          assignment={assignment}
+          onError={onError}
+          onUploaded={() => {
+            setWaitingSince(Date.now())
+            setSince(Date.now())
+            setEdits({})
+            refresh()
+          }}
+        />
+        {list.length > 0 && (
+          <p className="ga-muted" style={{ marginTop: 12 }}>
+            The {list.length} questions read earlier are kept until a new read succeeds.
+          </p>
+        )}
+      </Card>
+    )
+  }
+
+  if (list.length === 0) {
+    return (
+      <Card>
+        <Notice tone="brand">No questions were found yet.</Notice>
+        <button type="button" className="ga-btn ga-btn-secondary" onClick={() => paper.reload(true)}>
+          Check again
+        </button>
+        <ReplacePaper assignment={assignment} onError={onError} onUploaded={() => {
+            setWaitingSince(Date.now())
+            setSince(Date.now())
+            refresh()
+          }} />
+      </Card>
+    )
+  }
+
+  const missing = list.filter(missingMarks).length
+
   return (
     <Card
-      title="Check what the OCR read"
-      actions={needsAttention > 0 ? <Pill tone="warning">{needsAttention} needs attention</Pill> : <Pill tone="success">All clear</Pill>}
+      title="Check what was read from the paper"
+      actions={needsAttention > 0 ? <Pill tone="warning">{needsAttention} {needsAttention === 1 ? 'needs' : 'need'} attention</Pill> : <Pill tone="success">All clear</Pill>}
     >
       <p className="ga-muted">The rubric and solution matching are built from these questions — fix any text or marks now.</p>
       <div className="ga-list">
         {visible.map((q) => {
           const i = list.indexOf(q)
           const attention = lowConfidence(q)
+          const noMarks = missingMarks(q)
+          const e = edits[i] ?? {}
+          const dirty = e.text !== undefined || e.marks !== undefined
           return (
-            <div key={`${qLabel(q)}-${i}`} className={`ga-item${attention ? ' is-attention' : ''}`}>
+            <div key={`${qLabel(q)}-${i}`} className={`ga-item${attention || noMarks ? ' is-attention' : ''}`}>
               <div style={{ flex: 1, minWidth: 220 }}>
                 <div className="ga-row">
                   <span className="ga-item-title">{qLabel(q)}</span>
-                  {q.max_marks !== undefined && <Pill>{toNumber(q.max_marks)} pts</Pill>}
-                  {q.ocr_confidence !== undefined && (
-                    <Pill tone={attention ? 'warning' : 'neutral'}>OCR {Math.round(q.ocr_confidence * 100)}%</Pill>
+                  {noMarks ? <Pill tone="warning">Needs marks</Pill> : hasMarks(q.max_marks) && <Pill>{toNumber(q.max_marks)} pts</Pill>}
+                  {typeof q.ocr_confidence === 'number' && (
+                    <Pill tone={attention ? 'warning' : 'neutral'}>Read {Math.round(q.ocr_confidence * 100)}%</Pill>
                   )}
                   {q.question_reviewed && <Pill tone="success">Reviewed</Pill>}
                 </div>
                 <textarea
                   className="ga-textarea"
                   style={{ marginTop: 8 }}
-                  value={edits[i] ?? q.question ?? ''}
-                  onChange={(e) => setEdits((ed) => ({ ...ed, [i]: e.target.value }))}
+                  value={e.text ?? q.question ?? ''}
+                  onChange={(ev) => setEdits((ed) => ({ ...ed, [i]: { ...ed[i], text: ev.target.value } }))}
                   aria-label={`${qLabel(q)} text`}
                 />
-                {attention && <div className="ga-item-meta">Low OCR confidence — confirm or re-type before continuing.</div>}
+                {attention && <div className="ga-item-meta">Low reading confidence — confirm or re-type before continuing.</div>}
+                {noMarks && <div className="ga-item-meta">The paper doesn't show marks for this question — enter them.</div>}
               </div>
+              {storedPaper && (
+                <div className="ga-field" style={{ width: 90, marginBottom: 0 }}>
+                  <label htmlFor={`qmarks-${i}`}>Marks</label>
+                  <input
+                    id={`qmarks-${i}`}
+                    type="number"
+                    min={0}
+                    step="any"
+                    inputMode="decimal"
+                    className="ga-input"
+                    value={e.marks ?? (hasMarks(q.max_marks) ? String(q.max_marks) : '')}
+                    onChange={(ev) => setEdits((ed) => ({ ...ed, [i]: { ...ed[i], marks: ev.target.value } }))}
+                  />
+                </div>
+              )}
               <button
                 type="button"
                 className="ga-btn ga-btn-secondary ga-btn-sm"
-                disabled={saving === i || (!attention && edits[i] === undefined)}
+                disabled={saving === i || (!attention && !dirty)}
                 onClick={() => save(i)}
               >
-                {saving === i ? 'Saving…' : attention ? (edits[i] === undefined ? 'Confirm text' : 'Save fix') : 'Save'}
+                {saving === i ? 'Saving…' : attention && !dirty ? 'Confirm text' : dirty ? 'Save fix' : 'Save'}
               </button>
             </div>
           )
@@ -344,15 +506,85 @@ function ReviewStep({ assignment, onDone, onError }: { assignment: Assignment; o
         </button>
       )}
       <Notice tone="neutral">
-        Σ Marks total <strong>{marksTotal}</strong> across {list.length} questions. Confirming locks the question set — rubric and
-        solution matching use these exact questions.
+        Σ Marks total <strong>{marksTotal}</strong> across {list.length} questions
+        {missing > 0 ? ` · ${missing} still ${missing === 1 ? 'needs' : 'need'} marks` : ''}. Confirming locks the question set — rubric and solution matching use
+        these exact questions.
       </Notice>
-      <div className="ga-row" style={{ justifyContent: 'flex-end' }}>
+      <div className="ga-row-between">
+        {storedPaper && data?.reparse_available ? (
+          askReparse ? (
+            <div className="ga-row">
+              <span className="ga-muted">This replaces the questions and your edits.</span>
+              <button type="button" className="ga-btn ga-btn-secondary ga-btn-sm" disabled={retrying} onClick={tryAgain}>
+                Read again
+              </button>
+              <button type="button" className="ga-btn ga-btn-ghost ga-btn-sm" onClick={() => setAskReparse(false)}>
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="ga-btn ga-btn-ghost" onClick={() => setAskReparse(true)}>
+              Read the paper again
+            </button>
+          )
+        ) : (
+          <span />
+        )}
         <button type="button" className="ga-btn ga-btn-primary" disabled={confirming || needsAttention > 0} onClick={confirm}>
           {confirming ? 'Confirming…' : 'Confirm questions · choose method →'}
         </button>
       </div>
     </Card>
+  )
+}
+
+/** Upload a different question paper PDF for the same assignment (same key: the server parses it again). */
+function ReplacePaper({ assignment, onUploaded, onError }: { assignment: Assignment; onUploaded: () => void; onError: (m: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [files, setFiles] = useState<File[]>([])
+  const [progress, setProgress] = useState<number | null>(null)
+
+  async function upload() {
+    if (files.length === 0) return onError('Add the question paper PDF.')
+    setProgress(0)
+    try {
+      await uploadFiles({ uploadType: 'teacher', assignmentId: assignment.assignment_id, courseId: assignment.qp_id }, files, setProgress)
+      await markQpUploaded(assignment.assignment_id).catch(() => undefined)
+      setFiles([])
+      setOpen(false)
+      onUploaded()
+    } catch (err) {
+      onError(`Upload failed: ${(err as Error).message}`)
+    } finally {
+      setProgress(null)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className="ga-btn ga-btn-secondary" style={{ marginTop: 12 }} onClick={() => setOpen(true)}>
+        Upload a different PDF
+      </button>
+    )
+  }
+  return (
+    <div style={{ marginTop: 16 }}>
+      <FileDrop label="Drag & drop the question paper" files={files} onChange={setFiles} onReject={onError} />
+      {progress !== null && (
+        <div style={{ marginTop: 12 }}>
+          <ProgressBar percent={progress} />
+          <p className="ga-muted">Uploading… {progress}%</p>
+        </div>
+      )}
+      <div className="ga-row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+        <button type="button" className="ga-btn ga-btn-ghost" onClick={() => setOpen(false)} disabled={progress !== null}>
+          Cancel
+        </button>
+        <button type="button" className="ga-btn ga-btn-primary" onClick={upload} disabled={progress !== null}>
+          Upload and read
+        </button>
+      </div>
+    </div>
   )
 }
 

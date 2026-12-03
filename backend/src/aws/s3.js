@@ -30,6 +30,9 @@ const s3Driver = {
     return { contentLength: res.ContentLength ?? 0, contentType: res.ContentType }
   },
   delete: (bucket, key) => s3Client().send(new DeleteObjectCommand({ Bucket: bucket, Key: key })),
+  // Server-side writes (the question-paper schema files, services/workflow/qpSchema.js).
+  putObject: (bucket, key, body, contentType) =>
+    s3Client().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType })),
 }
 
 // ---- Local folder (development) -------------------------------------------------
@@ -98,6 +101,7 @@ const localDriver = {
     await rm(localPath(bucket, key), { force: true })
     await rm(`${localPath(bucket, key)}.__meta.json`, { force: true })
   },
+  putObject: (bucket, key, body, contentType) => writeLocalObject(bucket, key, body, contentType),
 }
 
 export const storage = () => (config.drivers.storage === 's3' ? s3Driver : localDriver)

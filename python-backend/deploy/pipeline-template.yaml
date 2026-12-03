@@ -44,9 +44,9 @@ Parameters:
     Description: Top-level folder of the pipeline layout in that bucket.
   DatabaseProvider:
     Type: String
-    Default: ''
-    AllowedValues: ['', dynamodb, supabase]
-    Description: 'Grading table for the grader: dynamodb or supabase. Empty = follow config/app.yaml (deployment: aws | hybrid).'
+    Default: supabase
+    AllowedValues: [supabase]
+    Description: 'Hybrid deployment: Supabase only. The workers have no DynamoDB permission.'
   SupabaseUrl:
     Type: String
     Default: ''
@@ -55,7 +55,7 @@ Parameters:
     Type: String
     Default: ''
     NoEcho: true
-    Description: 'Supabase service-role key (database: supabase); its grants are limited by backend/sql/003_supabase_access.sql.'
+    Description: 'Supabase service-role key (database: supabase); its grants are limited by backend/sql/003_supabase_access.sql and 005_qp_parse_access.sql.'
   GradeOnUpload:
     Type: String
     Default: 'true'
@@ -84,7 +84,6 @@ Conditions:
   HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
   HasGeminiSecret: !Not [!Equals [!Ref GeminiSecretArn, '']]
   HasPipeline: !Not [!Equals [!Ref PipelineBucketName, '']]
-  UsesDynamoDB: !Not [!Equals [!Ref DatabaseProvider, supabase]]
   PipelineQueuesOn: !Equals [!Ref PipelineQueuesEnabled, 'true']
   HasGraderQueueArn: !Not [!Equals [!Ref GraderQueueArn, '']]
   HasJsonifierQueueArn: !Not [!Equals [!Ref JsonifierQueueArn, '']]
@@ -159,14 +158,6 @@ Resources:
       Policies:
         - Version: '2012-10-17'
           Statement:
-            - !If
-              - UsesDynamoDB
-              - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan, dynamodb:BatchWriteItem]
-                Resource:
-                  - !Sub arn:aws:dynamodb:${DataRegion}:${AWS::AccountId}:table/assignment_grading
-                  - !Sub arn:aws:dynamodb:${DataRegion}:${AWS::AccountId}:table/assignment_grading/index/*
-              - !Ref AWS::NoValue
             - Effect: Allow  # failed asynchronous invocations go to the failure queue
               Action: sqs:SendMessage
               Resource: !GetAtt GraderFailureQueue.Arn
@@ -175,7 +166,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: gradeant-jsonifier
-      Description: 'worker (grading pipeline: answer-sheet PDF to JSON in the question paper schema (SQS))'
+      Description: 'worker (grading pipeline: answer-sheet PDF to JSON in the question paper schema, and question-paper PDF to questions (SQS))'
       CodeUri: ../dist/gradeant-jsonifier.zip
       Handler: jsonifier.lambda_handler
       MemorySize: 2048
@@ -189,6 +180,10 @@ Resources:
           PIPELINE_ROOT: !Ref PipelineRoot
           GEMINI_API_KEY_ARN: !Ref GeminiSecretArn
           GEMINI_API_KEY: !Ref GeminiApiKey
+          DATABASE_PROVIDER: !Ref DatabaseProvider
+          SUPABASE_URL: !Ref SupabaseUrl
+          SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
+          QP_PARSE_MAX_ATTEMPTS: '2'
       LoggingConfig:
         LogGroup: !Ref JsonifierLogs
 

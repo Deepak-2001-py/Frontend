@@ -188,12 +188,13 @@ def test_existing_json_skips(jsonifier):
     assert fake.calls == []
 
 
-def test_teacher_pdf_and_other_files_ignored(jsonifier):
+def test_solution_pdf_and_other_files_ignored(jsonifier):
+    # Question papers (QP_pdfs/) are parsed now: tests/test_qp_worker.py.
     _seed()
     fake = FakeParseLLM()
     llm.set_client(fake)
     before = _keys()
-    for key in (LAYOUT.qp_pdf, LAYOUT.solution_pdf, LAYOUT.parsed_json(SID), LAYOUT.parsed_text(SID)):
+    for key in (LAYOUT.solution_pdf, LAYOUT.parsed_json(SID), LAYOUT.parsed_text(SID)):
         assert jsonifier.lambda_handler(sqs_event(key), None) == {'batchItemFailures': []}
     assert fake.calls == [] and _keys() == before
 

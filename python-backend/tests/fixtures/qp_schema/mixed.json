@@ -1,0 +1,28 @@
+{
+  "_comment": "Shared by python-backend/tests/test_qp_parse.py and backend/test (Node qpSchema.js). Change both sides together.",
+  "reply": {
+    "questions": [
+      {"question_number": "1", "subpart": null, "question": "Define binding energy.", "max_marks": 5, "confidence": 0.97},
+      {"question_number": "Q2", "subpart": "(a)", "question": "State Hooke's law.", "max_marks": "3", "confidence": 1.4},
+      {"question_number": "3", "subpart": null, "question": "Derive the ideal gas law.", "max_marks": null, "confidence": 0.6},
+      {"question_number": "2", "subpart": "b", "question": "A spring stretches 2 cm under 4 N. Find k.", "max_marks": 4, "confidence": 0.82}
+    ]
+  },
+  "flat": [
+    {"question_number": "1", "subpart": null, "question": "Define binding energy.", "max_marks": 5, "ocr_confidence": 0.97, "is_latex": false, "question_reviewed_at": null, "question_reviewed_by": null},
+    {"question_number": "2", "subpart": "a", "question": "State Hooke's law.", "max_marks": 3, "ocr_confidence": 1.0, "is_latex": false, "question_reviewed_at": null, "question_reviewed_by": null},
+    {"question_number": "2", "subpart": "b", "question": "A spring stretches 2 cm under 4 N. Find k.", "max_marks": 4, "ocr_confidence": 0.82, "is_latex": false, "question_reviewed_at": null, "question_reviewed_by": null},
+    {"question_number": "3", "subpart": null, "question": "Derive the ideal gas law.", "max_marks": null, "ocr_confidence": 0.6, "is_latex": false, "question_reviewed_at": null, "question_reviewed_by": null}
+  ],
+  "grader": {
+    "questions": [
+      {"question_number": "1", "description": "Define binding energy.", "max_marks": 5},
+      {"question_number": "2", "description": "", "max_marks": 7, "subparts": [
+        {"subpart": "a", "description": "State Hooke's law.", "max_marks": 3},
+        {"subpart": "b", "description": "A spring stretches 2 cm under 4 N. Find k.", "max_marks": 4}
+      ]},
+      {"question_number": "3", "description": "Derive the ideal gas law.", "max_marks": null}
+    ]
+  },
+  "answer": "{\n  \"questions\": [\n    {\n      \"question_number\": \"1\",\n      \"reply\": \"\"\n    },\n    {\n      \"question_number\": \"2\",\n      \"subparts\": [\n        {\n          \"subpart\": \"a\",\n          \"reply\": \"\"\n        },\n        {\n          \"subpart\": \"b\",\n          \"reply\": \"\"\n        }\n      ]\n    },\n    {\n      \"question_number\": \"3\",\n      \"reply\": \"\"\n    }\n  ]\n}"
+}

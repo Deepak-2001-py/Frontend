@@ -55,6 +55,21 @@ def test_pipeline_only_template_is_slim():
     assert set(tpl['Outputs']) == {'GraderFunctionArn', 'JsonifierFunctionArn', 'CommonLayerArn', 'PipelineDepsLayerArn', 'GraderFailureQueueUrl'}
 
 
+def test_pipeline_only_template_is_supabase_only():
+    """Hybrid = Supabase only: no DynamoDB permission, and DatabaseProvider can't be switched to it."""
+    text = generate_template.render(pipeline_only=True)
+    tpl = _load(text)
+    db = tpl['Parameters']['DatabaseProvider']
+    assert db['Default'] == 'supabase' and db['AllowedValues'] == ['supabase']
+    assert 'UsesDynamoDB' not in tpl['Conditions']
+    assert 'dynamodb:' not in text.lower() and ':table/' not in text
+    for fn in ('GraderFunction', 'JsonifierFunction'):
+        assert tpl['Resources'][fn]['Properties']['Environment']['Variables']['DATABASE_PROVIDER'] is not None
+    # The all-AWS template keeps the switch (DynamoDB there, Supabase optional).
+    full = _load(generate_template.render())
+    assert full['Parameters']['DatabaseProvider']['AllowedValues'] == ['', 'dynamodb', 'supabase']
+
+
 WORKER = {
     'kind': 'worker', 'routes': [], 'description': 'grades answer sheets',
     'aws': ['dynamodb', 'secrets', 's3'], 'tables': ['assignment_grading'], 'secrets': ['gemini'],
