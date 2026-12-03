@@ -100,10 +100,10 @@ roles:
     signup: [self, invite]
   teacher:
     label: Teacher
-    # [self, invite]: teachers can register on the signup page or join from an admin invite.
-    # For invite-only (security review 2026-11-16: a self-registered teacher can create an
-    # assignment for any class name and reach that class's students), set: signup: [invite]
-    signup: [self, invite]
+    # Invite only (since 2026-12-03): a self-registered teacher could create an assignment for any
+    # class name and reach that class's students (security review 2026-11-16). Teachers join from an
+    # admin invite or through "Request a pilot". [self, invite] would reopen the signup page to them.
+    signup: [invite]
   admin:
     label: Admin
     signup: [invite]

@@ -148,7 +148,7 @@ describe('accounts', () => {
       assert.match(body.message, /Teacher accounts are invite-only/)
       assert.equal(await table(config.tables.users).get({ email: 'tt2@x.edu' }), undefined)
 
-      // roles.teacher.signup: [self, invite] (shipped) → teachers can register themselves.
+      // roles.teacher.signup: [self, invite] → teachers can register themselves.
       config.app.roles.teacher.signup = ['self', 'invite']
       assert.equal((await post('/auth/signup', { email: 'tt@x.edu', password: PASSWORD, role: 'teacher' }))[0], 201)
     } finally {

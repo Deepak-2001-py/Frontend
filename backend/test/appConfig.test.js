@@ -23,7 +23,7 @@ describe('config/app.yaml', () => {
     for (const mode of ['development', 'test', 'production']) {
       const c = validateAppConfig(shipped(), mode)
       assert.equal(c.api.workflow, '/workflow')
-      assert.deepEqual(c.roles.teacher.signup, ['self', 'invite']) // teachers sign up or join by invite
+      assert.deepEqual(c.roles.teacher.signup, ['invite']) // teachers join by admin invite only
     }
     assert.deepEqual(validateAppConfig(shipped(), 'production').urls.corsOrigins, ['https://app.gradeant.io', 'https://grade-ant.com', 'https://www.grade-ant.com'])
   })

@@ -113,7 +113,7 @@ def test_teacher_signup_follows_app_yaml(env):
     teacher = app_config()['roles']['teacher']
     saved = teacher['signup']
     try:
-        teacher['signup'] = ['self', 'invite']  # shipped setting
+        teacher['signup'] = ['self', 'invite']  # self sign-up allowed
         assert call(m['auth'], '/auth/signup', {'email': 'self@x.edu', 'password': 'Password123!', 'role': 'teacher'})[0] == 201
         teacher['signup'] = ['invite']  # invite-only
         _invite_only(ddb, m)
