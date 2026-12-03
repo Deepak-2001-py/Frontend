@@ -119,7 +119,7 @@ Without model access the API still works. Only the assistant and AI drafting fai
 
 1. SES console (eu-north-1) → *Identities* → *Create identity* → **Domain** `gradeant.io`. Add the DKIM CNAME records it shows at your DNS provider, then wait for *Verified*.
 2. New SES accounts are in the **sandbox**: mail only reaches verified addresses, at most 200 a day. *Account dashboard → Request production access* (usually approved within a day).
-3. Choose the sender, for example `no-reply@gradeant.io` → `SesSenderEmail`. Contact-form messages go to `ContactInbox` (default `contact@gradeant.com`).
+3. Choose the sender, for example `no-reply@gradeant.io` → `SesSenderEmail`. Contact-form messages go to `ContactInbox` (default `contact@grade-ant.com`).
 
 Leave `SesSenderEmail` empty to deploy without email. Invites then have to be shared by hand.
 
@@ -169,7 +169,7 @@ Template parameter → environment variable the app reads → meaning.
 | `UploadBucketName` | `UPLOAD_BUCKET` | *(off)* | `/uploadpdf` in Node (§10) |
 | `UploadKeyTemplate` | `UPLOAD_KEY_TEMPLATE` | `uploads/{uploadType}/{assignmentId}/{fileName}` | S3 key layout for uploads |
 | `SesSenderEmail` | `SES_SENDER_EMAIL` | *(off)* | From address for all mail |
-| `ContactInbox` | `CONTACT_INBOX` | contact@gradeant.com | Where contact/pilot forms go |
+| `ContactInbox` | `CONTACT_INBOX` | contact@grade-ant.com | Where contact/pilot forms go |
 | `SnsTopicArn` | `SNS_TOPIC_ARN` | *(off)* | "Grades published" notification |
 | `GradingFunctionName` | `GRADING_FUNCTION_NAME` | *(off)* | Grading pipeline hand-off |
 | `GeminiModel` | `GEMINI_MODEL` | gemini-3.5-flash-preview | The one model for all AI |

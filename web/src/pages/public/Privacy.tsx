@@ -190,7 +190,7 @@ export default function Privacy() {
         <p>
           <strong>Exercising Rights:</strong>
           {' '}To exercise applicable rights, please contact us at{' '}
-          <a href="mailto:contact@gradeant.com">contact@gradeant.com</a>. We may need to verify your identity before processing your request.
+          <a href="mailto:contact@grade-ant.com">contact@grade-ant.com</a>. We may need to verify your identity before processing your request.
         </p>
       </div>
       <div id="section7" className="lg-section">
@@ -227,7 +227,7 @@ export default function Privacy() {
         <div className="lg-contact">
           <p>
             Email:{' '}
-            <strong>contact@gradeant.com</strong>
+            <strong>contact@grade-ant.com</strong>
           </p>
         </div>
       </div>

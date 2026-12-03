@@ -98,7 +98,7 @@ def test_contact_message_and_pilot(env):
                            {'name': 'Ada', 'email': 'ada@school.edu', 'subject': 'Support', 'message': 'Hello\nthere'})
     assert status == 200 and body['message'] == 'Thanks, your message has been sent.'
     sent = mail.sent_mail[-1]
-    assert sent['to'] == 'contact@gradeant.com' and sent['replyTo'] == 'ada@school.edu'
+    assert sent['to'] == 'contact@grade-ant.com' and sent['replyTo'] == 'ada@school.edu'
     assert sent['subject'] == '[Website message] Support — Ada' and 'Hello\nthere' in sent['text']
     status, body, _ = call(m['contact'], 'POST', '/contact', {'kind': 'pilot', 'name': 'Ada', 'email': 'ada@school.edu',
                                                               'school': 'Rolla High', 'subject': 'Physics', 'students': '120'})

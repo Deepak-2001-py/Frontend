@@ -45,7 +45,7 @@ Parameters:
     Description: SES-verified From address for invites, reminders and contact-form mail. Empty = no email is sent.
   ContactInbox:
     Type: String
-    Default: contact@gradeant.com
+    Default: contact@grade-ant.com
     Description: Where the public contact and request-a-pilot forms are delivered.
   SnsTopicArn:
     Type: String

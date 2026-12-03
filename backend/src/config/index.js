@@ -232,7 +232,7 @@ const config = {
     // The web app's URL, for links in emails: app.yaml urls.<mode>.web, or APP_BASE_URL.
     appBaseUrl: str('APP_BASE_URL', app.urls.web).replace(/\/+$/, ''),
     // Where the public contact and request-a-pilot forms are delivered.
-    contactInbox: str('CONTACT_INBOX', 'contact@gradeant.com'),
+    contactInbox: str('CONTACT_INBOX', 'contact@grade-ant.com'),
     // From address for those messages (SES-verified); the visitor goes in Reply-To.
     contactSenderEmail: str('CONTACT_SENDER_EMAIL') || str('SES_SENDER_EMAIL') || str('INVITE_SENDER_EMAIL') || 'no-reply@gradeant.io',
   },

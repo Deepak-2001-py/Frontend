@@ -73,7 +73,7 @@ describe('deployment switch → drivers', () => {
     assert.doesNotMatch(c.error, /not available yet/)
   })
 
-  test('a fully configured hybrid starts with Supabase, Gemini, SQS grading and log-only email', () => {
+  test('a fully configured hybrid starts with Supabase, Gemini, SQS grading and SES email', () => {
     const c = loadConfig({
       deployment: 'hybrid',
       env: {
@@ -85,7 +85,7 @@ describe('deployment switch → drivers', () => {
     assert.equal(c.error, undefined)
     assert.deepEqual(
       { db: c.drivers.db, ai: c.drivers.ai, mail: c.drivers.mail, grading: c.drivers.grading, secrets: c.drivers.secrets },
-      { db: 'postgres', ai: 'gemini', mail: 'log', grading: 'sqs', secrets: 'env' },
+      { db: 'postgres', ai: 'gemini', mail: 'ses', grading: 'sqs', secrets: 'env' },
     )
   })
 
@@ -121,5 +121,51 @@ describe('deployment switch → drivers', () => {
       env: { JWT_SECRET: '', JWT_SECRET_ARN: 'arn:aws:secretsmanager:eu-north-1:1:secret:x', SUPABASE_DB_URL: 'postgresql://u:p@db.example:5432/postgres', AI_DRIVER: 'canned', GRADING_DRIVER: 'log' },
     })
     assert.match(c.error, /JWT_SECRET is required \(deployment providers\.secrets: env/)
+  })
+})
+
+describe('website contact form in production', () => {
+  /** Calls contact.service submit() in a fresh production process; returns {status, message} or {result}. */
+  function submitIn(env) {
+    const script = `import('./src/services/contact.service.js').then((m) => m.submit({ name: 'Ada', email: 'ada@school.edu', message: 'Hi' }, 'test'))
+      .then((r) => console.log(JSON.stringify({ result: r })), (e) => console.log(JSON.stringify({ status: e.status, message: e.message })))`
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_DRIVER$|^APP_ENV$|^JWT_SECRET|^AWS_|^GEMINI_/.test(k)))
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: BACKEND,
+      encoding: 'utf8',
+      env: {
+        ...clean,
+        APP_ENV: 'production',
+        APP_CONFIG_FILE: yamlWith('aws'),
+        JWT_SECRET: 'test-secret-at-least-32-characters-long',
+        GEMINI_API_KEY_ARN: 'arn:aws:secretsmanager:eu-north-1:1:secret:gemini',
+        ...env,
+      },
+    })
+    const line = r.stdout.trim().split('\n').pop()
+    assert.ok(line, `no output: ${r.stderr}`)
+    return JSON.parse(line)
+  }
+
+  test('log-only email never reports "sent": the visitor is told to email the inbox', () => {
+    const out = submitIn({ MAIL_DRIVER: 'log', CONTACT_INBOX: 'team@example.edu' })
+    assert.equal(out.result, undefined)
+    assert.equal(out.status, 503)
+    assert.match(out.message, /couldn't send your message\. Please email us at team@example\.edu/)
+  })
+
+  test('an SES failure (e.g. sender not verified yet) is a 502 with the inbox address, not "sent"', () => {
+    // No credentials and an unreachable endpoint: the SES call fails fast.
+    const out = submitIn({
+      MAIL_DRIVER: 'ses',
+      CONTACT_INBOX: 'team@example.edu',
+      AWS_ACCESS_KEY_ID: 'AKIAEXAMPLE',
+      AWS_SECRET_ACCESS_KEY: 'example',
+      AWS_ENDPOINT_URL_SES: 'http://127.0.0.1:9',
+      AWS_MAX_ATTEMPTS: '1',
+    })
+    assert.equal(out.result, undefined)
+    assert.equal(out.status, 502)
+    assert.match(out.message, /Please email us at team@example\.edu/)
   })
 })

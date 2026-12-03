@@ -76,7 +76,7 @@ export default function Cookies() {
         <h2>5. Changes and contact</h2>
         <p>
           If we start using cookies or change what we store, we'll update this page and its date. Questions? Contact us
-          at <strong>contact@gradeant.com</strong>.
+          at <strong>contact@grade-ant.com</strong>.
         </p>
       </div>
     </LegalLayout>

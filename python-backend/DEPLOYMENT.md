@@ -265,7 +265,7 @@ Policy: B9 **Policy ADMIN**.
 |---|---|
 | Name / zip / handler | `gradeant-contact` / `gradeant-contact.zip` / `contact.lambda_handler` |
 | Memory / timeout | 256 MB / 15 s |
-| Variables | Common + `SES_SENDER_EMAIL`, `CONTACT_INBOX` (`contact@gradeant.com`) |
+| Variables | Common + `SES_SENDER_EMAIL`, `CONTACT_INBOX` (`contact@grade-ant.com`) |
 | Route | `POST /contact` (new on this API) |
 
 Policy: B9 **Policy CONTACT**.

@@ -179,7 +179,7 @@ export default function Terms() {
         </p>
         <p>
           <strong>By You:</strong>
-          {' '}You may stop using the Service and request account deletion at any time by contacting us at contact@gradeant.com
+          {' '}You may stop using the Service and request account deletion at any time by contacting us at contact@grade-ant.com
         </p>
         <p>
           <strong>Effect of Termination:</strong>
@@ -209,7 +209,7 @@ export default function Terms() {
         <div className="lg-contact">
           <p>
             If you have any questions about these Terms, please contact us at:{' '}
-            <strong>contact@gradeant.com</strong>
+            <strong>contact@grade-ant.com</strong>
           </p>
         </div>
       </div>

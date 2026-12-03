@@ -321,7 +321,7 @@ On each function, open **Configuration**, then **Environment variables**, then *
 | `SESSION_TOKEN_SECRET_ARN` | the ARN of the session-key secret (§4.1); needed by `gradeant-admin` |
 | `PROFILE_PHOTO_BUCKET` | your profile-photo bucket name; needed by `gradeant-auth` |
 | `SES_SENDER_EMAIL` | your verified sender (for example `no-reply@gradeant.io`), or leave it out for no email |
-| `CONTACT_INBOX` | `contact@gradeant.com` |
+| `CONTACT_INBOX` | `contact@grade-ant.com` |
 | `GRADING_FUNCTION_NAME` | your grading-pipeline Lambda's name; needed by `gradeant-workflow` |
 | `SNS_TOPIC_ARN` | optional: "grades published" topic |
 | `GEMINI_MODEL` | `gemini-3.5-flash-preview` |

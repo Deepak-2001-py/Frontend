@@ -26,7 +26,7 @@ parameter_overrides = [
   "ProfilePhotoBucketName=",
   "UploadBucketName=",
   "SesSenderEmail=",
-  "ContactInbox=contact@gradeant.com",
+  "ContactInbox=contact@grade-ant.com",
   "SnsTopicArn=",
   "GradingFunctionName=",
   "GeminiSecretArn=",            # or GeminiApiKey=... (NoEcho); GeminiModel defaults to gemini-3.5-flash-preview

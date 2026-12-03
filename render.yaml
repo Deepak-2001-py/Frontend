@@ -2,7 +2,7 @@
 # backend/FREE_TIER_HYBRID_PLAN.md). Render → New → Blueprint → this repository.
 #
 # config/app.yaml must say `deployment: hybrid` (the one-line switch): that selects Supabase,
-# Gemini, log-only email, environment secrets and SQS grading, and the CORS origins.
+# Gemini, SES email (API over HTTPS), environment secrets and SQS grading, and the CORS origins.
 # Values marked sync: false are entered once in the Render dashboard; never commit them.
 services:
   - type: web
@@ -62,3 +62,8 @@ services:
         value: sqs
       - key: QP_PARSE_QUEUE_URL     # the jsonifier's SQS queue URL
         sync: false
+      # ---- Email (SES, region AWS_DATA_REGION): only the website contact / pilot forms ----
+      - key: CONTACT_SENDER_EMAIL   # From address on a verified SES identity, e.g. website@<your domain>
+        sync: false
+      - key: CONTACT_INBOX          # where form messages go (in the SES sandbox it must be verified too)
+        value: contact@grade-ant.com

@@ -46,7 +46,7 @@ Parameters:
     Description: SES-verified From address. Empty = no email is sent.
   ContactInbox:
     Type: String
-    Default: contact@gradeant.com
+    Default: contact@grade-ant.com
   SnsTopicArn:
     Type: String
     Default: ''

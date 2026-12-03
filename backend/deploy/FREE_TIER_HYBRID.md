@@ -31,6 +31,29 @@ There is **no data migration** (decided 2026-11-18): the hybrid starts with an e
 2. **Create an access key** for it (type "Application running outside AWS"). It goes into Render (step 5), nowhere else. Rotate it if it ever leaks.
 3. **Pipeline bucket → Permissions → CORS:** paste `backend/deploy/pipeline-bucket-cors.json` with your Netlify address. Do the same on the profile-photo bucket, allowing `PUT` and `GET`. Keep **Block all public access** on both buckets; photos are only reachable through presigned URLs.
 
+## 3b. AWS: email for the website forms (SES)
+The contact and request-a-pilot forms email `CONTACT_INBOX` through the SES **API over HTTPS**
+(Render Free blocks only SMTP). Until this is done the forms tell the visitor
+"We couldn't send your message. Please email us at …"; they never claim a message was sent.
+
+1. **SES (region eu-north-1) → Identities → Create identity → Domain** for the domain of the sender
+   address (e.g. `grade-ant.com`). Add the DKIM CNAME records it shows at your DNS host and wait for
+   *Verified*. Choose the sender address on it, e.g. `website@grade-ant.com`; nobody needs to read that mailbox.
+2. **Sandbox:** a new SES account is in the sandbox, where every recipient must be verified too. The
+   forms only ever mail `CONTACT_INBOX`, so either verify that address (Identities → Email address →
+   click the link it receives) or have it on the domain from step 1. Production access is only needed
+   later, for invite emails to arbitrary addresses.
+3. **IAM → `gradeant-render` → its policy:** add the `WebsiteFormsEmail` statement from
+   `backend/deploy/render-iam-policy.json`, replacing `ACCOUNT_ID` and `CONTACT_SENDER_EMAIL`
+   (`ses:SendEmail`, only from that one From address).
+4. **Render → `gradeant-api` → Environment:** `CONTACT_SENDER_EMAIL` = the sender from step 1, and
+   check `CONTACT_INBOX` (default `contact@grade-ant.com`). Do **not** set `SES_SENDER_EMAIL` yet: it
+   turns on student reminder emails, which need SES production access.
+5. **Test** (after the deploy): send one message on `/contact` and one on `/request-a-pilot`. Both arrive
+   in `CONTACT_INBOX` within a minute, and **Reply** goes to the visitor's address. If the page says
+   "couldn't send", Render's log has `contact form email failed` with the SES error (usually an
+   unverified identity or a missing IAM statement).
+
 ## 4. AWS: the grading pipeline (Lambdas)
 Follow `python-backend/DEPLOYMENT.md` **B15** and **B16** with `deploy/pipeline-template.yaml`:
 - **Parameters:** `DatabaseProvider=supabase`, `SupabaseUrl`, `SupabaseServiceRoleKey`, `GeminiApiKey` (all NoEcho, so no Secrets Manager cost), the bucket, and the two queue ARNs.
@@ -111,6 +134,7 @@ The restore upserts every row; generated index columns are recomputed.
 3. The student corrects, the teacher presses **Start grading**, and the roster shows *AI graded* (or *Queued for review* for a rewritten answer).
 4. Publish, and the student sees the grade.
 5. Note the cold-start time once (the first request after 15+ idle minutes).
+6. Send one message on `/contact` and one on `/request-a-pilot`: both arrive in `CONTACT_INBOX` (§3b).
 
 ## Rollback
 - Set `deployment: aws` in `config/app.yaml`.

@@ -1,6 +1,6 @@
 /** Contact details shown across the marketing pages. */
 export const CONTACT = {
-  email: 'contact@gradeant.com',
+  email: 'contact@grade-ant.com',
   phone: '+1-573-341-4720',
   // Rolla, MO is on Central time.
   hours: 'Mon–Fri, 9 AM–5 PM Central',

@@ -45,6 +45,13 @@ export async function submit(body, client = 'unknown') {
 
   rateLimit(client)
 
+  // A production server must never tell a visitor "sent" when the message only went to a log
+  // (MAIL_DRIVER=log). Say so, with the address to write to instead.
+  if (config.isProduction && config.drivers.mail === 'log') {
+    console.error(JSON.stringify({ level: 'error', msg: 'contact form not sent: email is log-only in production', kind }))
+    throw new HttpError(503, `We couldn't send your message. Please email us at ${config.mail.contactInbox}.`)
+  }
+
   const name = oneLine(f.name)
   const subject = `[${spec.label}] ${oneLine(kind === 'pilot' ? f.school : f.subject || 'General question')} — ${name}`.slice(0, 200)
   const lines = [

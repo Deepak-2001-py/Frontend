@@ -235,7 +235,8 @@ deployments:
     providers:
       database: supabase
       ai: gemini
-      email: log                     # Render Free blocks SMTP; log-only for the MVP
+      email: ses                     # SES API over HTTPS (Render Free blocks only SMTP). Contact forms need
+                                     # CONTACT_SENDER_EMAIL on a verified SES identity (FREE_TIER_HYBRID.md §3b)
       secrets: env
       grading: sqs
     urls:                            # merged over urls.production; set your real hosts

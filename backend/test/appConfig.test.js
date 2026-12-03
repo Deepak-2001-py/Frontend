@@ -83,7 +83,7 @@ describe('config/app.yaml deployment switch', () => {
     const doc = shipped()
     doc.deployment = 'hybrid'
     const prod = validateAppConfig(doc, 'production')
-    assert.deepEqual(prod.deployment.providers, { database: 'supabase', ai: 'gemini', email: 'log', secrets: 'env', grading: 'sqs' })
+    assert.deepEqual(prod.deployment.providers, { database: 'supabase', ai: 'gemini', email: 'ses', secrets: 'env', grading: 'sqs' })
     assert.equal(prod.urls.api, 'https://gradeant-api.onrender.com')
     assert.equal(prod.urls.web, 'https://grade-ant.com')
     assert.deepEqual(prod.urls.corsOrigins, ['https://grade-ant.com', 'https://www.grade-ant.com', 'https://grade-ant.netlify.app', 'https://gradeant.netlify.app'])

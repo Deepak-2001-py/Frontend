@@ -46,7 +46,7 @@ def _one_line(value):
 
 
 def contact_inbox():
-    return config.env('CONTACT_INBOX', 'contact@gradeant.com')
+    return config.env('CONTACT_INBOX', 'contact@grade-ant.com')
 
 
 def contact_sender():
