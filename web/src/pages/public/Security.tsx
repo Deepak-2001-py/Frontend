@@ -9,6 +9,9 @@ import { CONTACT } from '../../components/landing/site'
  * Every statement must match how the system works today and the privacy policy
  * (retention and research use are copied from it). The data region is still being
  * confirmed with S&T compliance, and the page says so rather than guess.
+ * Hosting (config/app.yaml deployment: hybrid, render.yaml): Supabase and Render in Frankfurt,
+ * S3 + the grading Lambdas in AWS eu-north-1 (Stockholm), the website on Netlify, AI = Gemini.
+ * Update "Where data is stored" whenever any of these move.
  */
 const SECTIONS = [
   {
@@ -20,8 +23,15 @@ const SECTIONS = [
     icon: 'cloud',
     title: 'Where data is stored',
     body: [
-      'Accounts, grades and feedback are stored in Amazon DynamoDB, and uploaded scans in Amazon S3, both on Amazon Web Services (AWS). Data is encrypted in transit (HTTPS) and at rest.',
-      'We are confirming with Missouri S&T compliance which AWS region US student data must be stored in, and will move it there if needed.',
+      'Accounts, grades and feedback are stored in a Supabase (PostgreSQL) database in Frankfurt, Germany, and our API runs on Render in the same region. Uploaded scans are stored in Amazon S3 and graded on Amazon Web Services (AWS) in Stockholm, Sweden. Data is encrypted in transit (HTTPS) and at rest.',
+      'We are confirming with Missouri S&T compliance where US student data must be stored, and will move it there if needed.',
+    ],
+  },
+  {
+    icon: 'psychology',
+    title: 'AI processing',
+    body: [
+      "Answer sheets are read and graded with Google's Gemini AI service, through its paid API. Under those terms Google does not use the content to train its models. Every grade can be reviewed and changed by the teacher.",
     ],
   },
   {
@@ -63,7 +73,7 @@ export default function Security() {
   return (
     <LandingPage
       title="Security and privacy"
-      description="How GradeAnt stores and protects student data: FERPA, where data is stored, who can see it, how long it is kept, and deletion on request."
+      description="How GradeAnt stores and protects student data: FERPA, where data is stored, AI processing, who can see it, how long it is kept, and deletion on request."
     >
       <PageHero
         eyebrow="Security and privacy"
