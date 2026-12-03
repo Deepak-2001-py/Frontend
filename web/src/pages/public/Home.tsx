@@ -183,9 +183,9 @@ function Hero() {
             transition={{ duration: 0.6, ease: EASE, delay: 2.6 }}
             aria-hidden
           >
-            <span className="material-icons">flag</span>
+            <span className="material-icons">edit_note</span>
             <span>
-              <b>Step 3 flagged</b>
+              <b>Feedback drafted</b>
               <small>Waiting for your review</small>
             </span>
           </motion.div>
@@ -198,8 +198,8 @@ function Hero() {
           >
             <span className="material-icons">verified</span>
             <span>
-              <b>Method mark kept</b>
-              <small>Right equation, wrong arithmetic</small>
+              <b>Method marks kept</b>
+              <small>Right setup, factor of 2 dropped</small>
             </span>
           </motion.div>
         </motion.div>

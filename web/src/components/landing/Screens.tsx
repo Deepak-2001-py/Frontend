@@ -5,6 +5,13 @@ import { EASE } from './motion'
 // Drawn stand-ins for product screenshots (hero, how-it-works steps, before/after).
 // Each one draws a real GradeAnt screen with a made-up sample answer: no student
 // names, no invented usage numbers. Replace with real screenshots via MEDIA in site.ts.
+//
+// Rules for the examples (every figure must be checkable):
+// - Grading examples (HeroSplit, BeforeAfterScreen) show only math mistakes; their working is
+//   written clearly, so nothing in them is flagged as a reading problem.
+// - Reading flags appear only in ReviewScreen, and only for genuinely ambiguous handwriting
+//   (a 1 that could be a 7, an exponent that could be x² or x²²), never a cleanly written value.
+// - Numbers are worked out: 12² / (2 × 9.8) = 144 / 19.6 = 7.35 m; the student's 144 / 9.8 = 14.7 m.
 
 /** One worked step of a handwritten answer as GradeAnt marks it. */
 const PHYSICS_STEPS = [
@@ -97,7 +104,7 @@ export function UploadScreen() {
 export function RubricScreen() {
   const rows = [
     ['Correct equation chosen', '2'],
-    ['Values substituted with units', '1'],
+    ['Values substituted correctly', '1'],
     ['Algebra and final answer', '2'],
   ]
   return (
@@ -160,11 +167,15 @@ export function ReviewScreen() {
       </div>
       <ul className="lp-rubric">
         <li>
-          <span>Q2 · Step 3 · low confidence reading “9.8”</span>
+          <span>
+            <span className="lp-step-tag">Reading</span> Q1 · Step 2 · handwriting unclear: “17” or “11”?
+          </span>
           <b className="is-wait">Check</b>
         </li>
         <li>
-          <span>Q4 · unusual method, marks need a look</span>
+          <span>
+            <span className="lp-step-tag">Marking</span> Q4 · unusual method, marks need a look
+          </span>
           <b className="is-wait">Check</b>
         </li>
       </ul>
