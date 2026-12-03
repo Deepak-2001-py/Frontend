@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
-
+*data/
 # Generated / tool output
 CLAUDE-SECURITY-*/
 graphify-out/
