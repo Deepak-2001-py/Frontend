@@ -15,6 +15,233 @@
 [build.environment]
   NODE_VERSION = "22"
 
+# Old static-site URLs → their React routes, permanently (same list as nginx.conf, which the
+# Docker/AWS build uses). Netlify keeps the query string (?token= invites, ?qp_id= deep links).
+# They must come before the single-page-app rule below: Netlify uses the first match.
+[[redirects]]
+  from = "/Gradeant_dashboard.html"
+  to = "/"
+  status = 301
+
+[[redirects]]
+  from = "/auth/login.html"
+  to = "/login"
+  status = 301
+
+[[redirects]]
+  from = "/auth/signup.html"
+  to = "/signup"
+  status = 301
+
+[[redirects]]
+  from = "/session/logout.html"
+  to = "/logout"
+  status = 301
+
+[[redirects]]
+  from = "/session/session-expired.html"
+  to = "/session-expired"
+  status = 301
+
+[[redirects]]
+  from = "/session/unauthorized.html"
+  to = "/unauthorized"
+  status = 301
+
+[[redirects]]
+  from = "/session/multiple-login.html"
+  to = "/multiple-login"
+  status = 301
+
+[[redirects]]
+  from = "/quick_links/features.html"
+  to = "/features"
+  status = 301
+
+[[redirects]]
+  from = "/quick_links/demo.html"
+  to = "/demo"
+  status = 301
+
+[[redirects]]
+  from = "/quick_links/getstarted.html"
+  to = "/request-a-pilot"
+  status = 301
+
+[[redirects]]
+  from = "/resoures/about.html"
+  to = "/about"
+  status = 301
+
+[[redirects]]
+  from = "/resoures/about_.html"
+  to = "/about"
+  status = 301
+
+[[redirects]]
+  from = "/resoures/blog.html"
+  to = "/research"
+  status = 301
+
+[[redirects]]
+  from = "/resoures/contact.html"
+  to = "/contact"
+  status = 301
+
+[[redirects]]
+  from = "/get-started"
+  to = "/request-a-pilot"
+  status = 301
+
+[[redirects]]
+  from = "/blog"
+  to = "/research"
+  status = 301
+
+[[redirects]]
+  from = "/legal/privacy.html"
+  to = "/privacy"
+  status = 301
+
+[[redirects]]
+  from = "/legal/terms.html"
+  to = "/terms"
+  status = 301
+
+[[redirects]]
+  from = "/legal/cookies.html"
+  to = "/cookies"
+  status = 301
+
+[[redirects]]
+  from = "/dashboards/student_dashboard_.html"
+  to = "/student/dashboard"
+  status = 301
+
+[[redirects]]
+  from = "/student/student_upload.html"
+  to = "/student/upload"
+  status = 301
+
+[[redirects]]
+  from = "/student/student_grade.html"
+  to = "/student/grades"
+  status = 301
+
+[[redirects]]
+  from = "/student/student_answer_correction.html"
+  to = "/student/answer-correction"
+  status = 301
+
+[[redirects]]
+  from = "/dashboards/teacher_dashboard.html"
+  to = "/teacher/dashboard"
+  status = 301
+
+[[redirects]]
+  from = "/teacher/teacher_upload.html"
+  to = "/teacher/upload"
+  status = 301
+
+[[redirects]]
+  from = "/upload_pdf.html"
+  to = "/teacher/upload"
+  status = 301
+
+[[redirects]]
+  from = "/teacher/teacher_view_grade.html"
+  to = "/teacher/grades"
+  status = 301
+
+[[redirects]]
+  from = "/view_grades.html"
+  to = "/teacher/grades"
+  status = 301
+
+[[redirects]]
+  from = "/teacher/student-details.html"
+  to = "/teacher/student-details"
+  status = 301
+
+[[redirects]]
+  from = "/teacher/teacher_correction.html"
+  to = "/teacher/correction"
+  status = 301
+
+[[redirects]]
+  from = "/teacher/teacher_question_correction.html"
+  to = "/teacher/question-correction"
+  status = 301
+
+[[redirects]]
+  from = "/userProfiles/student_profile.html"
+  to = "/student/profile"
+  status = 301
+
+[[redirects]]
+  from = "/userProfiles/teacher_profile.html"
+  to = "/teacher/profile"
+  status = 301
+
+[[redirects]]
+  from = "/userProfiles/user_profile.html"
+  to = "/login"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_dashboard.html"
+  to = "/admin/dashboard"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_users.html"
+  to = "/admin/users"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_reset_requests.html"
+  to = "/admin/reset-requests"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_content.html"
+  to = "/admin/content"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_analytics.html"
+  to = "/admin/analytics"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_tickets.html"
+  to = "/admin/tickets"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_audit_logs.html"
+  to = "/admin/audit-logs"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_settings.html"
+  to = "/admin/settings"
+  status = 301
+
+[[redirects]]
+  from = "/admin/admin_profile.html"
+  to = "/admin/profile"
+  status = 301
+
+[[redirects]]
+  from = "/admin/first_login_setup.html"
+  to = "/first-login"
+  status = 301
+
+[[redirects]]
+  from = "/resoures/*"
+  to = "/"
+  status = 301
 # Every route is the React app (client-side routing).
 [[redirects]]
   from = "/*"
