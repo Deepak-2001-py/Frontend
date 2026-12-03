@@ -324,4 +324,6 @@
 @media (max-width: 520px) {
   .lp-hero-ctas > .fx-magnetic { flex: 1 1 100%; }
   .lp-hero-ctas > .fx-magnetic > .lp-btn { width: 100%; justify-content: center; }
+  /* …and the CTA band's second button matches it, so the pair stacks evenly. */
+  .lp-cta .lp-hero-ctas > .lp-btn { flex: 1 1 100%; justify-content: center; }
 }
