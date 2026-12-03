@@ -13,27 +13,7 @@ export const SITE_URL = 'https://grade-ant.com'
 /** Social accounts. Only list accounts that exist (no "#" placeholders). */
 export const SOCIAL = [{ label: 'LinkedIn', href: 'https://www.linkedin.com/company/gradeant/', icon: '/img/icon-linkedin.svg' }]
 
-/** Research the product is built on (Research page + the home "Built on research" strip). */
-export const RESEARCH = {
-  linalgBench: {
-    name: 'LinAlg-Bench',
-    title: 'LinAlg-Bench: A Forensic Benchmark Revealing Structural Failure Modes in LLM Mathematical Reasoning',
-    authors: 'Shradha Agarwal, Deepak Rajbhar, Tariq J',
-    year: 2026,
-    venue: 'arXiv preprint arXiv:2605.16675. Short version at the MATH-AI Workshop, NeurIPS 2026',
-    arxiv: 'https://arxiv.org/abs/2605.16675',
-    huggingFace: 'https://huggingface.co/datasets/LinAlgBench/linalg-bench',
-    github: 'https://github.com/linalgbench2026/LinAlgBench',
-    openReview: 'https://openreview.net/forum?id=fzVJyQ33Td',
-    license: 'CC BY 4.0',
-    bibtex: `@article{agarwal2026linalgbench,
-  title={LinAlg-Bench: A Forensic Benchmark Revealing Structural Failure Modes in LLM Mathematical Reasoning},
-  author={Agarwal, Shradha and Rajbhar, Deepak and J, Tariq},
-  journal={arXiv preprint arXiv:2605.16675},
-  year={2026}
-}`,
-  },
-}
+/** Papers and the LinAlg-Bench details live in papers.ts. */
 
 /**
  * Real product media. Each is null until the asset exists; until then the page

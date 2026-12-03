@@ -1,12 +1,15 @@
 import { motion } from 'motion/react'
+import { Link } from 'react-router-dom'
 import FailureChart from '../../components/landing/FailureChart'
 import { CtaBand, LandingPage, PageHero, Reveal, SectionHead } from '../../components/landing/LandingKit'
 import { ACCURACY, EIGEN_DET_5X5, FAILURE_TYPES, SIZES } from '../../components/landing/linalgBench'
 import { fadeUp } from '../../components/landing/motion'
-import { RESEARCH } from '../../components/landing/site'
+import PaperCard from '../../components/landing/PaperCard'
+import { FEATURED_PAPER, LINALG_BENCH, PAPERS, papersJsonLd } from '../../components/landing/papers'
 
 /**
- * Research page. Content from the LinAlg-Bench dataset card and its published
+ * Research page: the team's publications (components/landing/papers.ts), then a deep-dive into the
+ * featured paper, LinAlg-Bench. Deep-dive content from the LinAlg-Bench dataset card and its published
  * results (see components/landing/linalgBench.ts). Owner: Shradha. The dataset card
  * asks that results not be used for marketing or model rankings, so this page
  * reports all-model totals only and makes no claim about GradeAnt's own accuracy.
@@ -36,62 +39,47 @@ const LIMITS = [
 ]
 
 export default function Research() {
-  const b = RESEARCH.linalgBench
-  const links = [
-    { href: b.arxiv, label: 'Read the paper on arXiv', icon: 'article' },
-    { href: b.huggingFace, label: 'Dataset on Hugging Face', icon: 'dataset' },
-    { href: b.github, label: 'Code on GitHub', icon: 'code' },
-  ]
+  const b = LINALG_BENCH
+  const dataset = FEATURED_PAPER.links.dataset!
 
   return (
     <LandingPage
-      title="Research"
-      description="LinAlg-Bench, our benchmark of 660 linear algebra problems across 10 frontier AI models, shows where step-by-step math reasoning breaks down as matrices grow."
+      title="Research and publications"
+      description="Papers from the GradeAnt team, including LinAlg-Bench, our benchmark of 660 linear algebra problems across 10 frontier AI models that shows where step-by-step math reasoning breaks down."
     >
       <PageHero
         eyebrow="Research"
         title="Where AI goes wrong in step-by-step math"
-        lead="Grading worked answers means knowing where reasoning breaks down. LinAlg-Bench, our benchmark, measures exactly that across 10 frontier AI models."
+        lead="Grading worked answers means knowing where reasoning breaks down. Our team publishes research on math reasoning, reading documents and how language models work inside."
       >
-        <a href={b.arxiv} target="_blank" rel="noreferrer" className="lp-btn lp-btn-primary lp-btn-lg">
-          Read the paper
-        </a>
-        <a href={b.huggingFace} target="_blank" rel="noreferrer" className="lp-btn lp-btn-secondary lp-btn-lg">
+        <Link to="/research#publications" className="lp-btn lp-btn-primary lp-btn-lg">
+          See our papers
+        </Link>
+        <a href={dataset} target="_blank" rel="noopener noreferrer" className="lp-btn lp-btn-secondary lp-btn-lg">
           Get the dataset
         </a>
       </PageHero>
 
-      <section className="lp-section" style={{ paddingTop: 8 }}>
+      <section id="publications" className="lp-section" style={{ paddingTop: 8 }} aria-labelledby="pubs-title">
         <div className="lp-container">
-          <Reveal className="lp-paper-card">
-            <motion.span className="lp-eyebrow" variants={fadeUp}>
-              Paper · {b.year}
-            </motion.span>
-            <motion.h2 variants={fadeUp}>{b.title}</motion.h2>
-            <motion.p className="lp-paper-meta" variants={fadeUp}>
-              {b.authors}. {b.venue}.
-            </motion.p>
-            <motion.p variants={fadeUp}>
-              {b.name} tests 10 frontier language models on linear algebra problems that get harder in one controlled way: the
-              matrices grow from 3×3 to 4×4 to 5×5. Every wrong answer is then classified by the kind of mistake, so the benchmark
-              shows not just how often models fail but how.
-            </motion.p>
-            <motion.div className="lp-hero-ctas" variants={fadeUp}>
-              {links.map((l) => (
-                <a key={l.href} href={l.href} target="_blank" rel="noreferrer" className="lp-btn lp-btn-secondary">
-                  <span className="material-icons" aria-hidden>
-                    {l.icon}
-                  </span>
-                  {l.label}
-                </a>
-              ))}
-            </motion.div>
+          <SectionHead eyebrow="Publications" title={<span id="pubs-title">Our papers</span>} />
+          <Reveal className="lp-pubs">
+            {PAPERS.map((p) => (
+              <PaperCard key={p.id} paper={p} />
+            ))}
           </Reveal>
         </div>
+        <script type="application/ld+json">{JSON.stringify(papersJsonLd())}</script>
       </section>
 
-      <section className="lp-section lp-section-soft" aria-labelledby="acc-title">
+      <section className="lp-section lp-section-soft" aria-labelledby="featured-title">
         <div className="lp-container">
+          <SectionHead
+            eyebrow="Featured paper"
+            title={<span id="featured-title">{b.name} in detail</span>}
+            text="LinAlg-Bench tests 10 frontier language models on linear algebra problems that get harder in one controlled way: the matrices grow from 3×3 to 4×4 to 5×5. Every wrong answer is then classified by the kind of mistake, so the benchmark shows not just how often models fail but how."
+          />
+          <div style={{ height: 56 }} aria-hidden />
           <SectionHead eyebrow="Key result" title={<span id="acc-title">Accuracy drops as matrices grow</span>} text="Share of correct answers across all 10 models, 2,200 responses per size." />
           <Reveal className="lp-acc">
             {SIZES.map((s) => (

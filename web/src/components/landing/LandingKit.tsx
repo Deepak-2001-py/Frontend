@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { AnimatePresence, MotionConfig, motion, useMotionValueEvent, useScroll, useSpring } from 'motion/react'
 import { EASE, fadeUp, stagger } from './motion'
-import { CONTACT, RESEARCH, SITE_URL, SOCIAL } from './site'
+import { LINALG_BENCH } from './papers'
+import { CONTACT, SITE_URL, SOCIAL } from './site'
 import { Magnetic, RouteFade, TextReveal, trackSpotlight } from '../motion/kit'
 import '../../styles/landing.css'
 import '../../styles/landing-brand.css'
@@ -55,7 +56,7 @@ function setCanonical(href: string) {
 
 /** Page wrapper: reduced-motion aware, skip link, progress bar, header, footer, #hash scrolling. */
 export function LandingPage({ title, description = DEFAULT_DESCRIPTION, children }: { title: string; description?: string; children: ReactNode }) {
-  const { pathname, hash } = useLocation()
+  const { pathname, hash, key } = useLocation()
 
   // Title, description and sharing tags per page (search engines and link previews read these).
   useEffect(() => {
@@ -70,7 +71,8 @@ export function LandingPage({ title, description = DEFAULT_DESCRIPTION, children
     setCanonical(SITE_URL + pathname)
   }, [title, description, pathname])
 
-  // Router navigation doesn't scroll to #anchors (e.g. /#how, /features#technology).
+  // Router navigation doesn't scroll to #anchors (e.g. /#how, /features#technology). `key` changes on
+  // every click, so a link to the anchor already in the URL (scrolled away, clicked again) still scrolls.
   useEffect(() => {
     if (!hash) {
       window.scrollTo(0, 0)
@@ -78,7 +80,7 @@ export function LandingPage({ title, description = DEFAULT_DESCRIPTION, children
     }
     const t = window.setTimeout(() => document.querySelector(hash)?.scrollIntoView({ behavior: 'smooth' }), 60)
     return () => clearTimeout(t)
-  }, [pathname, hash])
+  }, [pathname, hash, key])
 
   return (
     <MotionConfig reducedMotion="user">
@@ -211,6 +213,9 @@ function Footer() {
           <ul>
             <li>
               <Link to="/research">Research</Link>
+            </li>
+            <li>
+              <Link to="/research#publications">Publications</Link>
             </li>
             <li>
               <Link to="/about">About</Link>
@@ -406,7 +411,7 @@ export function CtaBand({
 
 /** "Built on research" strip: links the product to the published benchmark work. */
 export function ResearchStrip() {
-  const { linalgBench } = RESEARCH
+  const linalgBench = LINALG_BENCH
   return (
     <section className="lp-research-strip" aria-label="Built on research">
       <Reveal className="lp-container lp-research-strip-inner">
