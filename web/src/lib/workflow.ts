@@ -1,7 +1,7 @@
 import { WORKFLOW_PATH } from '../config'
 import { apiRequest } from './api'
 import { apiCache } from './apiCache'
-import type { ContentStatus, GradesStatus, QpStatus, SubmissionStatus } from './status'
+import type { ContentStatus, GradesStatus, QpStatus, SolutionStatus, SubmissionStatus } from './status'
 
 /**
  * Assignment workflow API (wireframes §13–§15, §19, §20, §04): one resource
@@ -27,6 +27,8 @@ export interface Assignment {
   persona?: Persona
   partial_credit?: boolean
   qp_status?: QpStatus
+  /** The answer key (standard method): null when none was uploaded. */
+  solution_status?: SolutionStatus | null
   content_status?: ContentStatus
   grades_status?: GradesStatus
   submitted?: number
@@ -65,10 +67,42 @@ export interface ParsedQuestions {
 
 export interface RubricItem {
   question_number: string | number
-  subpart?: string
+  subpart?: string | null
   title?: string
   max_marks: number
+  /** AI method: what earns the marks · standard method: optional marking notes. */
   criteria?: string
+  /** Standard method: the model answer the grader compares against. */
+  standard_answer?: string
+  /** How the key's answer was matched to this question (shown, never sent back as meaningful). */
+  match?: 'exact' | 'whole_question' | 'joined_subparts' | 'missing'
+  answer_confidence?: number | null
+}
+
+/** Why the answer key couldn't be read (a fixed message from the server, never PDF text). */
+export interface SolutionParseError {
+  code: 'unreadable' | 'no_answers' | 'too_long' | 'too_large' | 'no_match' | 'internal' | 'timeout' | string
+  message?: string
+}
+
+/** The answer key's state on the rubric screen. */
+export interface SolutionState {
+  status: SolutionStatus | null
+  error?: SolutionParseError | null
+  parsed_at?: string | null
+  /** How the key's answers matched the paper's questions. */
+  report?: { matched: number; total: number; missing: string[]; extra: string[] } | null
+  /** A key read after the rubric was approved: its answers come back as `suggested`. */
+  newer_than_approval?: boolean
+  /** "Try again" can re-read the uploaded key without a new upload. */
+  reparse_available?: boolean
+}
+
+export interface RubricResponse {
+  qp_status?: QpStatus
+  rubric?: RubricItem[]
+  solution?: SolutionState
+  suggested?: RubricItem[]
 }
 
 export interface Submission {
@@ -178,7 +212,15 @@ export const setGradingMethod = (
 ) => workflowRequest<{ qp_status?: QpStatus }>('setGradingMethod', { assignment_id: assignmentId, method, ...options })
 
 export const getRubric = (assignmentId: string, force = false) =>
-  workflowRequest<{ qp_status?: QpStatus; rubric?: RubricItem[] }>('getRubric', { assignment_id: assignmentId }, force)
+  workflowRequest<RubricResponse>('getRubric', { assignment_id: assignmentId }, force)
+
+/** Right after the answer key upload: the server shows it as being read straight away. */
+export const markSolutionUploaded = (assignmentId: string) =>
+  workflowRequest<{ ok: boolean; solution_status?: SolutionStatus | null }>('markSolutionUploaded', { assignment_id: assignmentId })
+
+/** "Try again" for the answer key: the server reads the already-uploaded key once more. */
+export const reparseSolution = (assignmentId: string) =>
+  workflowRequest<{ ok: boolean; solution_status?: SolutionStatus | null }>('reparseSolution', { assignment_id: assignmentId })
 
 /** Saving moves QUESTION_PAPERS to rubric_reviewed — the teacher's fan-in gate input. */
 export const approveRubric = (assignmentId: string, rubric: RubricItem[]) =>

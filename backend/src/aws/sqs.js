@@ -10,16 +10,17 @@ export async function sendJobMessage(job) {
   await sqs.send(new SendMessageCommand({ QueueUrl: config.jobs.queueUrl, MessageBody: JSON.stringify(job) }))
 }
 
-// Question-paper re-parse (QP_PARSE_DRIVER=sqs): {"type":"parse_qp", assignment_id, qp_id} to the
-// jsonifier queue (python-backend functions/jsonifier.py run_qp_job). log: only recorded/logged.
-export const qpParseRequests = [] // development/test inspection only
+// Re-read jobs for the jsonifier (QP_PARSE_DRIVER=sqs): {"type": "parse_qp" | "parse_solution",
+// assignment_id, qp_id} to its queue (python-backend functions/jsonifier.py run_qp_job /
+// run_solution_job). log: only recorded/logged. Both share QP_PARSE_DRIVER / QP_PARSE_QUEUE_URL.
+export const qpParseRequests = [] // development/test inspection only (every job type)
 let qpSendOverride
 
-export async function sendQpParse(assignmentId, qpId) {
-  const payload = { type: 'parse_qp', assignment_id: assignmentId, qp_id: qpId }
+export async function sendPipelineJob(type, assignmentId, qpId) {
+  const payload = { type, assignment_id: assignmentId, qp_id: qpId }
   if (config.drivers.qpParse !== 'sqs') {
     qpParseRequests.push(payload)
-    console.log(JSON.stringify({ level: 'info', msg: 'question-paper parse request (not sent: QP_PARSE_DRIVER=log)', ...payload }))
+    console.log(JSON.stringify({ level: 'info', msg: 'jsonifier job (not sent: QP_PARSE_DRIVER=log)', ...payload }))
     return false
   }
   const message = { QueueUrl: config.qpParse.queueUrl, MessageBody: JSON.stringify(payload) }
@@ -30,6 +31,9 @@ export async function sendQpParse(assignmentId, qpId) {
   }
   return true
 }
+
+export const sendQpParse = (assignmentId, qpId) => sendPipelineJob('parse_qp', assignmentId, qpId)
+export const sendSolutionParse = (assignmentId, qpId) => sendPipelineJob('parse_solution', assignmentId, qpId)
 
 /** Tests: capture re-parse sends ({ QueueUrl, MessageBody }); undefined restores the real client. */
 export function setQpParseSender(fn) {

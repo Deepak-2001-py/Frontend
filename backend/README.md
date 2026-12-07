@@ -3,7 +3,7 @@
 The GradeAnt backend as one Express app. It replaces the six Python Lambdas, and the same code runs:
 
 - **locally**: `npm run dev`. It uses an in-process DynamoDB, local file storage and logged emails, so no AWS account is needed.
-- **on AWS**: `npm run start:prod`, or as a **Lambda Web Function**. It uses DynamoDB, S3, SES, SNS, SQS, Lambda, and Gemini (`gemini-3.5-flash-preview`) for AI.
+- **on AWS**: `npm run start:prod`, or as a **Lambda Web Function**. It uses DynamoDB, S3, SES, SNS, SQS, Lambda, and Gemini (`gemini-3.5-flash`) for AI.
 
 Which environment runs is decided by configuration only. The React app in [`../web`](../web) is unchanged apart from its env files.
 

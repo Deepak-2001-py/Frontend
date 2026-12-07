@@ -56,7 +56,7 @@ class FakeParseLLM:
 
     def generate(self, prompt, *, temperature, max_output_tokens=None):
         self.calls.append(('generate', prompt, max_output_tokens))
-        if prompt.startswith('You are a physics expert'):
+        if prompt.startswith('You are an expert examiner'):
             return '{"1": "Binding energy is the energy needed to split a nucleus."}'
         if prompt.startswith('Please fill the given Text'):
             return self.json_reply
@@ -143,7 +143,9 @@ def test_prompts_match_original(monkeypatch):
     assert jsonify.TRANSCRIBE_CONFIG == _string_assigned(exe, 'GENERATION_CONFIG')
     assert jsonify.IMPROVE_PROMPT == _string_assigned(exe, 'improvement_prompt', 'parse_pdf_with_gemini_text_method')
     proc = _original_processor(monkeypatch)
-    assert jsonify.segregation_prompt('QP TEXT') == proc.get_prompt_segregation()
+    # The one deliberate change (decision D3, subject-neutral): the opening role.
+    original = proc.get_prompt_segregation().replace('You are a physics expert.', 'You are an expert examiner.', 1)
+    assert jsonify.segregation_prompt('QP TEXT') == original
     assert jsonify.schema_prompt(SCHEMA) == proc.get_prompt_schema()
     for reply in ('x {"a": 1} y', 'no json', '{bad', '[1, 2]'):
         ours, theirs = jsonify.output_to_json(reply), proc.output_to_json(reply)
@@ -174,7 +176,7 @@ def test_pdf_to_json_single_write(jsonifier, monkeypatch):
     assert writes.count(out) == 1  # the original wrote it twice → two grader runs
     assert s3io.read_json(BUCKET, out) == FILLED
     assert s3io.read_text(BUCKET, LAYOUT.parsed_text(SID)) == TRANSCRIPT
-    seg_prompt = next(p for kind, p, _ in fake.calls if p.startswith('You are a physics expert'))
+    seg_prompt = next(p for kind, p, _ in fake.calls if p.startswith('You are an expert examiner'))
     assert 'Define binding energy' in seg_prompt and seg_prompt.endswith(TRANSCRIPT)
     assert [c[2] for c in fake.calls] == [5120, 8192, 8192]
 
@@ -222,7 +224,7 @@ def test_model_failure_in_segregation_fails_message(jsonifier, monkeypatch):
     real = fake.generate
 
     def generate(prompt, **kw):
-        if prompt.startswith('You are a physics expert'):
+        if prompt.startswith('You are an expert examiner'):
             raise llm.LLMError('quota')
         return real(prompt, **kw)
     fake.generate = generate

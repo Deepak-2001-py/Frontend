@@ -250,10 +250,14 @@ sequenceDiagram
 | Event | Raised by | Carried by | Handled by | Result |
 |---|---|---|---|---|
 | Answer PDF uploaded | S3 `ObjectCreated` on `…/original_pdf/*.pdf` | jsonifier queue | `jsonifier.parse_upload` | `Parsed_pdfs/JSON/<student>.json` |
-| Answer sheet parsed | S3 `ObjectCreated` on `…/Parsed_pdfs/JSON/*.json` | `Grader` | `grader.grade_upload` | rows (+ summary if `GRADE_ON_UPLOAD=true`) in Supabase |
-| Start grading | Node `startGrading` → `triggerGrading` | `Grader` | `grader.regrade` | regraded rows + summary; roster shows *AI graded* / *Queued for review* |
+| Question paper uploaded | S3 `ObjectCreated` on `…/QP_Rubric/<aid>__<qp>/QP_pdfs/*.pdf` | jsonifier queue | `jsonifier.parse_question_paper` | questions on the assignment (Supabase) + schema files |
+| Answer key uploaded | S3 `ObjectCreated` on `…/QPRubricWithAnswers/<aid>__<qp>/solution_pdfs/*.pdf` | jsonifier queue | `jsonifier.parse_solution` | model answers on the assignment (Supabase); no S3 writes |
+| Try again (paper / key) | Node `reparseQuestionPaper` / `reparseSolution` → `{"type": "parse_qp" \| "parse_solution"}` | jsonifier queue | `jsonifier.run_qp_job` / `run_solution_job` | same as the upload |
+| Rubric approved | Node `approveRubric` (writes S3 directly, no queue) | — | — | `rubric_jsons/<qp>_rubric.json` (`"source": "approved"`) under both bases |
+| Answer sheet parsed | S3 `ObjectCreated` on `…/Parsed_pdfs/JSON/*.json` | `Grader` | `grader.grade_upload` | rows in Supabase; graded (+ summary) only if `GRADE_ON_UPLOAD=true` **and** the rubric is approved, else stored for Start grading |
+| Start grading | Node `startGrading` → `triggerGrading` (or `tools/regrade.py`) | `Grader` | `grader.regrade` | regraded rows + summary, model answers from the approved rubric file; roster shows *AI graded* / *Queued for review* |
 | Notification saved | S3 `s3:TestEvent` | either queue | `sqs.s3_objects` → `[]` | ignored, deleted |
-| Other file in bucket (QP, solution, text) | S3, if the filter lets it through | either queue | worker | `skipped`, deleted |
+| Other file in bucket (text, schema, a key with an old-style name) | S3, if the filter lets it through | either queue | worker | `skipped`, deleted |
 | A message fails 3× | SQS redrive policy | DLQ | you (alarm → logs → redrive) | see §6 |
 
 ---

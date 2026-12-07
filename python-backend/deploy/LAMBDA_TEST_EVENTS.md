@@ -128,6 +128,34 @@ in the queue or the dead-letter queue.
 ```
 - ✅ **200** `{"batchItemFailures": [{"itemIdentifier": "j5"}]}`
 
+### J6 `parse-qp`: S3 + Supabase (question papers, Part E)
+First upload any small PDF to `Data_warehouse/teachers/QP_Rubric/nope__nope/QP_pdfs/nope.pdf`.
+```json
+{ "Records": [ { "messageId": "j6", "body": "{\"type\":\"parse_qp\",\"assignment_id\":\"nope\",\"qp_id\":\"nope\"}" } ] }
+```
+- ✅ **200** `{"batchItemFailures": []}` + log `jsonifier: skipped (question paper missing)`: S3 read it and
+  Supabase answered (no assignment `nope`, nothing changed).
+- ⚠️ `skipped (question paper PDF is gone)` → the test PDF isn't there; the Supabase part wasn't reached.
+- ❌ `j6` in failures → read `detail`: `004`/`005` not applied, or the service key is wrong.
+
+### J7 `parse-solution`: S3 + Supabase (answer keys, Part F)
+First upload any small PDF to
+`Data_warehouse/teachers/QPRubricWithAnswers/nope__nope/solution_pdfs/nope_nope_answer.pdf`.
+```json
+{ "Records": [ { "messageId": "j7", "body": "{\"type\":\"parse_solution\",\"assignment_id\":\"nope\",\"qp_id\":\"nope\"}" } ] }
+```
+- ✅ **200** `{"batchItemFailures": []}` + log `jsonifier: skipped (answer key missing)`.
+- ⚠️ `skipped (answer key PDF is gone)` → the test PDF isn't there.
+- ❌ `j7` in failures → read `detail`: `006`/`007` not applied (`function … does not exist`), or the key.
+
+Delete the test PDFs afterwards (before the S3 notifications exist, so they never trigger a read).
+
+### J8 `old-key-name`: a key the old site named differently is skipped, not retried
+```json
+{ "Records": [ { "messageId": "j8", "body": "{\"Records\":[{\"s3\":{\"bucket\":{\"name\":\"assignmentgrader\"},\"object\":{\"key\":\"Data_warehouse/teachers/QPRubricWithAnswers/A1__QP1/solution_pdfs/QP1_answer.pdf\"}}}]}" } ] }
+```
+- ✅ **200** `{"batchItemFailures": []}` + log `jsonifier: skipped (not a solution key)`
+
 ---
 
 ## Checklist
@@ -137,10 +165,11 @@ in the queue or the dead-letter queue.
 | Code + layers load | G1 | J1 |
 | S3 test event ignored | G2 | J3 |
 | Bucket setting | G3 | J2 |
-| Supabase key/URL | G4 | (no database) |
+| Supabase key/URL | G4 | J6, J7 |
 | "Start grading" message | G5 | — |
 | S3 permissions | G6 | J4 |
 | Bad message handled | G7 | J5 |
+| Answer key read (Part F) | — | J7, J8 |
 
 ---
 

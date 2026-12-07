@@ -59,7 +59,7 @@ def test_chat_maps_to_gemini_with_the_one_model(fake):
                                         {'role': 'user', 'content': 'Which was hardest?'}], max_tokens=900)
     assert out == 'Q2 was hardest.'
     call = models.calls[0]
-    assert call['model'] == llm.DEFAULT_MODEL == 'gemini-3.5-flash-preview'
+    assert call['model'] == llm.DEFAULT_MODEL == 'gemini-3.5-flash'
     assert [(c['role'], c['parts'][0]['text']) for c in call['contents']] == [('user', 'Hi'), ('model', 'Hello'), ('user', 'Which was hardest?')]
     assert call['config'] == {'system_instruction': 'You are GradeFlow.', 'max_output_tokens': 900}
 

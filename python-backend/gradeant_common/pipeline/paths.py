@@ -14,6 +14,8 @@ jsonifier.py JsonifierProcessor.setup_s3_paths):
 
 The QP parser (qp_parse.py, run by the jsonifier on a QP_pdfs/ upload) writes the schema JSON under
 BOTH bases and the answer schema .txt under QP_Rubric, so the base choice no longer matters.
+The answer key (solution_pdfs/, parse_solution_key) is read by the jsonifier into the DB only; the
+rubric_jsons files are written when the teacher approves the rubric (SOLUTION_PARSE_PLAN.md §1.5).
 """
 import re
 from dataclasses import dataclass
@@ -35,6 +37,11 @@ def safe_stem(name):
 def valid_id(value):
     """Assignment / question-paper / student ids that may appear in keys and rows."""
     return isinstance(value, str) and bool(_STEM.match(value))
+
+
+def _key_id(value):
+    """An id taken from a teacher-side key: a plain id that isn't just dots ('.', '..')."""
+    return valid_id(value) and value.strip('.') != ''
 
 
 def pipeline_bucket():
@@ -132,7 +139,28 @@ def parse_qp_key(key):
     stem, dot, ext = parts[5].rpartition('.')
     if not dot or ext.lower() != 'pdf':
         raise PipelineInputError(f'Expected a .pdf file: {key!r}')
-    if not parts[0] or not valid_id(assignment_id) or not valid_id(qp_id) or stem != qp_id:
+    if not parts[0] or not _key_id(assignment_id) or not _key_id(qp_id) or stem != qp_id:
+        raise PipelineInputError(f'Bad assignment or question-paper id in {key!r}')
+    return Layout(parts[0], assignment_id, qp_id)
+
+
+def parse_solution_key(key):
+    """'<root>/teachers/QPRubricWithAnswers/<aid>__<qp>/solution_pdfs/<aid>_<qp>_answer.pdf' → Layout.
+
+    The ids come from the FOLDER (split on the first '__'), never from splitting the file name on
+    '_' (the old QP_rubric Lambda did, which broke on ids like A-…/QP-…). The file stem must equal
+    exactly what upload.service pipelineKey writes; anything else raises PipelineInputError.
+    """
+    parts = (key or '').split('/')
+    if (len(parts) != 6 or parts[1:3] != ['teachers', 'QPRubricWithAnswers'] or parts[4] != 'solution_pdfs'
+            or '__' not in parts[3]):
+        raise PipelineInputError(f'Not a solution key: {key!r}')
+    assignment_id, qp_id = parts[3].split('__', 1)
+    stem, dot, ext = parts[5].rpartition('.')
+    if not dot or ext.lower() != 'pdf':
+        raise PipelineInputError(f'Expected a .pdf file: {key!r}')
+    if (not parts[0] or not _key_id(assignment_id) or not _key_id(qp_id)
+            or stem != f'{assignment_id}_{qp_id}_answer'):
         raise PipelineInputError(f'Bad assignment or question-paper id in {key!r}')
     return Layout(parts[0], assignment_id, qp_id)
 

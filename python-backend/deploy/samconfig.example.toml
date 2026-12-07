@@ -29,6 +29,6 @@ parameter_overrides = [
   "ContactInbox=contact@grade-ant.com",
   "SnsTopicArn=",
   "GradingFunctionName=",
-  "GeminiSecretArn=",            # or GeminiApiKey=... (NoEcho); GeminiModel defaults to gemini-3.5-flash-preview
+  "GeminiSecretArn=",            # or GeminiApiKey=... (NoEcho); GeminiModel defaults to gemini-3.5-flash
   "AlarmTopicArn=",
 ]

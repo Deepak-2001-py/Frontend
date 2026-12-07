@@ -26,7 +26,7 @@ Nothing in this folder deploys on its own. Every step here is one you run.
         DynamoDB      Secrets Manager     S3 bucket          SES            SNS        grading-pipeline
      (existing 14     JWT + session     profile photos   invites, mail   "grades     Lambda (existing,
       tables, as is)   keys              (new, private)                   published"   async invoke)
-                                              Gemini (gemini-3.5-flash-preview): GradeFlow assistant, rubric drafting
+                                              Gemini (gemini-3.5-flash): GradeFlow assistant, rubric drafting
 ```
 
 **Recommended: a regular Lambda function with the AWS Lambda Web Adapter, behind a Lambda Function URL, in eu-north-1.**
@@ -111,7 +111,7 @@ To generate a new key: `node -e "console.log(require('crypto').randomBytes(48).t
 
 1. Create a **paid-tier** Gemini API key in Google AI Studio (the free tier may use content to improve Google's products; this is student data).
 2. Store it in Secrets Manager (eu-north-1) as a plain string, and pass the secret ARN as `GeminiSecretArn`. Or pass the key itself as `GeminiApiKey` (NoEcho).
-3. `GeminiModel` defaults to `gemini-3.5-flash-preview`, a preview model: Google can change or retire it, so check before each release.
+3. `GeminiModel` defaults to `gemini-3.5-flash`. Google retires model names over time, so check it before each release (a retired name answers 404).
 
 Without model access the API still works. Only the assistant and AI drafting fail, and rubric drafting falls back to the question-based rubric.
 
@@ -172,7 +172,7 @@ Template parameter → environment variable the app reads → meaning.
 | `ContactInbox` | `CONTACT_INBOX` | contact@grade-ant.com | Where contact/pilot forms go |
 | `SnsTopicArn` | `SNS_TOPIC_ARN` | *(off)* | "Grades published" notification |
 | `GradingFunctionName` | `GRADING_FUNCTION_NAME` | *(off)* | Grading pipeline hand-off |
-| `GeminiModel` | `GEMINI_MODEL` | gemini-3.5-flash-preview | The one model for all AI |
+| `GeminiModel` | `GEMINI_MODEL` | gemini-3.5-flash | The one model for all AI |
 | `GeminiSecretArn` / `GeminiApiKey` | `GEMINI_API_KEY_ARN` / `GEMINI_API_KEY` | empty | The Gemini key (one of the two) |
 | `MemorySize` | – | 1024 MB | Memory and CPU (login hashing is CPU-bound) |
 | `TimeoutSeconds` | – | 90 | Longest request (AI drafting) |

@@ -65,10 +65,12 @@ pipeline used):
 | `Data_warehouse/teachers/QP_Rubric/<aid>__<qp>/QP_pdfs/<qp>.pdf` | jsonifier |
 | `…/QP_Rubric/<aid>__<qp>/QP_schemas/QP_schemas_answers/<qp>_schema_answer.txt` | jsonifier |
 | `<base>/QP_schemas/QP_schemas_json/<qp>_schema.json` | grader (required) |
-| `<base>/rubric_jsons/<qp>_rubric.json` | grader (optional) |
+| `<base>/rubric_jsons/<qp>_rubric.json` | grader: written by the app when the teacher **approves** the rubric (`"source": "approved"`, under both bases); any other rubric file is ignored (Part F) |
+| `…/QPRubricWithAnswers/<aid>__<qp>/solution_pdfs/<aid>_<qp>_answer.pdf` | jsonifier: the answer key, read into model answers (Part F) |
 
 `<base>` is `teachers/QPRubricWithAnswers/<aid>__<qp>` when
 `solution_pdfs/<aid>_<qp>_answer.pdf` exists there. Otherwise it is `teachers/QP_Rubric/<aid>__<qp>`.
+The question-paper schema is written under both, so the choice no longer matters.
 
 ---
 
@@ -147,7 +149,7 @@ Click **Create** each time. Each gets **version 1**.
 | `PIPELINE_BUCKET` | `assignmentgrader` |
 | `PIPELINE_ROOT` | `Data_warehouse` |
 | `GEMINI_API_KEY` | your Gemini key |
-| `GEMINI_MODEL` | `gemini-3.5-flash-preview` |
+| `GEMINI_MODEL` | `gemini-3.5-flash` |
 | `DATABASE_PROVIDER` | `supabase` |
 | `SUPABASE_URL` | `https://dlbjcqrnnbyguewgwntz.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | the service_role key |
@@ -340,15 +342,16 @@ storage **512 MB**, Timeout **15 min** → Save.
 | `PIPELINE_BUCKET` | `assignmentgrader` |
 | `PIPELINE_ROOT` | `Data_warehouse` |
 | `GEMINI_API_KEY` | your Gemini key |
-| `GEMINI_MODEL` | `gemini-3.5-flash-preview` |
+| `GEMINI_MODEL` | `gemini-3.5-flash` |
 | `DATABASE_PROVIDER` | `supabase` |
 | `SUPABASE_URL` | `https://dlbjcqrnnbyguewgwntz.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | the service_role key from §0 |
 | `QP_PARSE_MAX_ATTEMPTS` | `2` (keep it below the queue's **Maximum receives 3**) |
 
-The jsonifier writes to the database only when it reads a **question paper**: it stores the
-questions on the assignment through the two functions in `backend/sql/004_qp_parse.sql`, which
-the service_role key may call and nothing else on `gradeant.assignments` (`005`). Hybrid is
+The jsonifier writes to the database only when it reads a **question paper** or an **answer key**:
+it stores the questions (or model answers) on the assignment through the functions in
+`backend/sql/004_qp_parse.sql` and `006_solution_parse.sql`, which the service_role key may call and
+nothing else on `gradeant.assignments` (`005`, `007`). Hybrid is
 Supabase only: never set `DATABASE_PROVIDER=dynamodb` here.
 
 ### C4. Permissions
@@ -424,9 +427,10 @@ Then create a **second** one for the teachers' question papers (QP parse on uplo
 The queue's access policy from above already covers it if its statement is scoped to the bucket
 ARN (the usual case). If it is scoped to a prefix, add a matching statement for this one.
 
-None of the notifications overlap: student `.pdf`, teacher question-paper `.pdf`
-(`QP_Rubric/` only, so solution PDFs under `QPRubricWithAnswers/` don't trigger), and `.json`
-for the grader. The jsonifier's own `.txt` and schema files trigger nothing.
+Since Part F there is a **third** one, `solution-pdf-to-jsonifier` (prefix
+`Data_warehouse/teachers/QPRubricWithAnswers/`, suffix `.pdf`), and the old `QP_rubric` Lambda has
+none. None of the notifications overlap: student `.pdf`, teacher question-paper `.pdf` (`QP_Rubric/`),
+answer-key `.pdf` (`QPRubricWithAnswers/`), and `.json` for the grader. The jsonifier's own `.txt` and schema files trigger nothing.
 
 ### C8. Connect the browser upload (Render + bucket CORS)
 1. `gradeant-render` user policy: `s3:PutObject` on
@@ -516,7 +520,8 @@ automatically.
    - `QuestionPaperSchemaFiles`: `s3:PutObject` on `…/QP_Rubric/*/QP_schemas/*` and
      `…/QPRubricWithAnswers/*/QP_schemas/*` (confirming questions writes the schema the
      grader reads)
-   - `ReparseChecksTheQuestionPaperExists`: `s3:GetObject` on `…/QP_Rubric/*/QP_pdfs/*`
+   - `ReparseChecksTheQuestionPaperExists` (renamed `ReparseChecksThePdfExists` in Part F, which
+     adds the answer keys): `s3:GetObject` on `…/QP_Rubric/*/QP_pdfs/*`
      (**Try again** checks the PDF is there before sending)
    - `ReparseThroughTheJsonifierQueue`: `sqs:SendMessage` on the jsonifier queue
 2. **Render → `gradeant-api` → Environment**: `QP_PARSE_DRIVER=sqs`,
@@ -552,6 +557,173 @@ they keep their questions from the grading rows.
 - **Code:** re-select the previous `gradeant-python-common` version on both functions and
   upload the previous jsonifier zip; redeploy the previous Render / Netlify deploy. The stored
   questions are ignored by old code and the SQL functions are additive: no data cleanup.
+
+## Part F: answer keys read on upload (update, Dec 2026)
+
+The teacher's answer key (standard method) is read into model answers, matched to the paper's
+questions, reviewed and approved by the teacher, and the grader uses **only the approved rubric**
+(`rubric_jsons/<qp>_rubric.json` with `"source": "approved"`). The old `QP_rubric` Lambda and its
+auto rubric are retired. Plan: `python-backend/SOLUTION_PARSE_PLAN.md`. Cost: no new Lambda,
+queue, layer or secret; one Gemini Flash call per uploaded key.
+
+Live function names: the guide says `gradeant-grader` / `gradeant-jsonifier`; in this account they
+are **`Grader_hybrid`** and **`Grader_jsonifier`** (role `Grader_hybrid-role-ua6wmw0a`).
+
+**Order matters, and it is not the order of Part E.** Render goes **before** the Lambdas:
+
+- new Render + old Lambdas works: the old grader reads the approved rubric file like any rubric file,
+  and still finds model answers on the rows;
+- new Lambdas + old Render does not: the new grader grades on upload only with an approved file,
+  which the old Render never writes, so new sheets would wait for "Start grading".
+
+So: SQL → Render (IAM, then push) → Lambdas → test → switch S3 → stuck assignments → end to end.
+Do F4 to F8 in one sitting: between the push and F8, a key uploaded on the site shows "Reading…"
+until it times out (15 min), because nothing reads it yet.
+
+### F0. Look first (read-only, 5 minutes)
+1. **S3 → `assignmentgrader` → Properties → Event notifications.** Write down every row: name,
+   prefix, suffix, **event types**, destination. Or with the CLI:
+   `aws s3api get-bucket-notification-configuration --bucket assignmentgrader`.
+   - Is there a row for the old `QP_rubric` Lambda on `QP_Rubric/` and one on `QPRubricWithAnswers/`?
+   - Does `qp-pdf-to-jsonifier` exist, and are its event types **All object create events**
+     (`s3:ObjectCreated:*`)? S3 refuses two notifications whose prefix/suffix **and** event types
+     overlap, so if both the old Lambda and `qp-pdf-to-jsonifier` are listed for `QP_Rubric/…pdf`,
+     one of them must be on a narrower event type (e.g. only `Post` or `Copy`). A presigned
+     browser upload is a **`Put`**, so only the config holding `Put` sees it. **This is the likely
+     reason a re-upload didn't reach the new worker in E9.** F8 fixes it.
+2. **`Grader_hybrid` → Configuration → Environment variables:** note `GRADE_ON_UPLOAD`
+   (missing = `true`). With `true`, a sheet is graded on upload only once the teacher has approved
+   the rubric; before that it is stored and graded by "Start grading" (decision O7).
+3. **`GEMINI_MODEL`** on both functions should be **`gemini-3.5-flash`** (the old default
+   `gemini-3.5-flash-preview` answered 404). The code defaults (`llm.py`, `backend/src/config/index.js`,
+   `render.yaml`, `config/app.yaml`, the templates) say `gemini-3.5-flash` since 7 Dec (decision O8).
+
+### F1. Supabase: the two answer-key functions (first: the new worker calls them)
+In `backend/`, with `SUPABASE_DB_URL` = Supabase → Connect → **Session pooler** URI:
+```
+npm run sql:apply -- --dry-run      # lists 006_solution_parse.sql, 007_solution_parse_access.sql
+npm run sql:apply
+```
+Without the CLI: Supabase → **SQL Editor** → paste `backend/sql/006_solution_parse.sql`, Run, then
+`007_solution_parse_access.sql`, Run.
+
+Check in the SQL Editor:
+```sql
+select gradeant.assignment_solution_parse_begin('nope','nope','x','t');   -- {"result": "missing"}
+```
+
+### F2. The model name, everywhere
+`GEMINI_MODEL` = `gemini-3.5-flash` on **`Grader_hybrid`**, **`Grader_jsonifier`** and **Render**
+(`gradeant-api` → Environment). Test it before anything else with the C5 question-paper event: a
+404 from Gemini shows as `message failed … NotFound` in the log.
+
+### F3. Build
+`python build.py --verify` in `python-backend/` → `dist/`. The **deps layer is unchanged**
+(`google-genai==3.4.0`): don't re-upload `layer-gradeant-pipeline-deps.zip`.
+
+### F4. Render: permissions, then push
+1. **IAM → Users → `gradeant-render` → its policy → Edit (JSON)**, from
+   `backend/deploy/render-iam-policy.json` (replace `PIPELINE_BUCKET`):
+   - **add** `ApprovedRubricFiles`: `s3:PutObject` on `…/QP_Rubric/*/rubric_jsons/*` and
+     `…/QPRubricWithAnswers/*/rubric_jsons/*` (approving the rubric writes the grader's file;
+     **without it Approve fails with 502**)
+   - **replace** `ReparseChecksTheQuestionPaperExists` with `ReparseChecksThePdfExists`:
+     `s3:GetObject` on `…/QP_Rubric/*/QP_pdfs/*` **and** `…/QPRubricWithAnswers/*/solution_pdfs/*`
+     (the key's **Try again** checks the PDF is there)
+2. Render env: nothing new (`QP_PARSE_DRIVER=sqs` and `QP_PARSE_QUEUE_URL` from E8 also carry the
+   key's re-read messages).
+3. **Push / merge** the code: Render (API) and Netlify (web) redeploy from the same commit.
+   (grade-ant.com needs the merge to `main`; ask before merging.)
+
+### F5. New shared-code layer version
+**Lambda → Layers → `gradeant-python-common` → Create version** → upload
+`dist/layer-gradeant-python-common.zip`, arm64, Python 3.13. Then **both** `Grader_jsonifier` and
+`Grader_hybrid` → **Layers → Edit** → the new version → Save. (The new prompts, answer-key code and
+the grader's approved-rubric rule are in this layer.)
+
+### F6. Function code
+- `Grader_jsonifier` → **Code → Upload from → .zip file** → `dist/gradeant-jsonifier.zip` → Save.
+- `Grader_hybrid` → **Code → Upload from → .zip file** → `dist/gradeant-grader.zip` → Save.
+
+No environment change beyond F2.
+
+### F7. Test before connecting S3
+1. Upload any small PDF to
+   `Data_warehouse/teachers/QPRubricWithAnswers/nope__nope/solution_pdfs/nope_nope_answer.pdf`.
+2. `Grader_jsonifier` → **Test** with the event `J7 parse-solution` from `LAMBDA_TEST_EVENTS.md`
+   (body `{"type":"parse_solution","assignment_id":"nope","qp_id":"nope"}`) →
+   log `jsonifier: skipped (answer key missing)` and `{"batchItemFailures": []}`. That proves S3
+   **and** Supabase (`006`/`007`) work; nothing is changed (no assignment `nope`).
+   `message failed` → read the `detail`: usually F1 not run, or the service key.
+3. Delete the test PDF (before F8, so it never triggers a read).
+4. `Grader_hybrid`: the B6 tests still pass.
+
+### F8. S3 switch (in this order)
+**S3 → `assignmentgrader` → Properties → Event notifications:**
+1. **Delete** the old `QP_rubric` Lambda's notification for `QPRubricWithAnswers/` `.pdf`.
+2. **Delete** the old `QP_rubric` Lambda's notification for `QP_Rubric/` `.pdf`.
+3. Create (or fix) `qp-pdf-to-jsonifier`: prefix `Data_warehouse/teachers/QP_Rubric/`, suffix `.pdf`,
+   **All object create events**, destination SQS → the jsonifier queue.
+4. Create `solution-pdf-to-jsonifier`:
+
+   | Field | Value |
+   |---|---|
+   | Name | `solution-pdf-to-jsonifier` |
+   | Prefix | `Data_warehouse/teachers/QPRubricWithAnswers/` |
+   | Suffix | `.pdf` |
+   | Event types | All object create events |
+   | Destination | SQS queue → the jsonifier queue |
+
+The jsonifier queue's access policy already covers these if its statement is scoped to the bucket
+ARN (C7). **Keep the old `QP_rubric` function itself** (rollback); after two quiet weeks it can
+be deleted (decision O10).
+
+### F9. The two stuck assignments (`A-7b5cba8732`, `A-75245bd640`)
+1. Supabase → SQL Editor → paste `python-backend/tools/stuck_assignments.sql` → Run (read-only).
+2. `stored_questions = 0` → read the paper first:
+   `python tools/reparse_qp.py --assignment <id> --bucket assignmentgrader --send --queue-url <jsonifier queue URL>`
+3. Read the key (dry run first: it also **lists** what the old Lambda left behind, for deleting by
+   hand in S3):
+   ```
+   python tools/reparse_qp.py --assignment <id> --bucket assignmentgrader --solution
+   python tools/reparse_qp.py --assignment <id> --bucket assignmentgrader --solution --send --queue-url <jsonifier queue URL>
+   ```
+   Or simply re-upload the key on the site (Solution step).
+4. The teacher opens the assignment → Review step → checks the model answers → **Approve**.
+5. Only if `graded_without_model_answers > 0` and those students should be graded against the key
+   (decision O9):
+   ```
+   python tools/regrade.py --assignment <id> --bucket assignmentgrader --all-graded                 # dry run
+   python tools/regrade.py --assignment <id> --bucket assignmentgrader --all-graded --send --queue-url <Grader queue URL>
+   ```
+   It needs `DATABASE_PROVIDER=supabase`, `SUPABASE_URL` and the service key in the environment
+   (to read the grading rows). Students whose marks a teacher edited are skipped. If grades were
+   published, publish again so students see the new marks.
+
+### F10. Test end to end
+1. On the site: create an assignment → question paper → confirm questions → **Standard solution**
+   → upload a key → the Review step shows "Reading your answer key…", then the matched answers
+   within about a minute (`/aws/lambda/Grader_jsonifier`: `jsonifier: answer key parsed answers=N matched=M`).
+2. Edit an answer → **Approve**. S3 has `rubric_jsons/<qp>_rubric.json` under **both**
+   `QP_Rubric/` and `QPRubricWithAnswers/` with `"source": "approved"`.
+3. A student uploads an answer sheet → corrects it → **Start grading** → `Grader_hybrid` logs
+   `grader: regraded`; Supabase summary row has `answer_with = standard_answer`.
+4. Upload a key for the wrong paper on a test assignment → the Review step says none of its answers
+   match (`no_match`), with **Try again** and **Upload a different PDF**.
+5. `Jsonifier-dlq` / `Grader-dlq` (if created) stay at 0. Optional: a Logs metric filter on
+   `"solution parse failed"` → alarm.
+
+### F11. Rollback
+- **Fast, no deploy:** delete `solution-pdf-to-jsonifier` (keys are stored but no longer read);
+  Render `QP_PARSE_DRIVER=log` hides **Try again**. Re-adding the old Lambda's notifications is
+  possible but **not recommended**: it brings back the wrong ids and the auto rubric.
+- **Lambdas:** re-select the previous `gradeant-python-common` version on both functions and upload
+  the previous `gradeant-jsonifier.zip` / `gradeant-grader.zip`. The previous grader reads the
+  approved rubric files fine (as a normal rubric). The prompts are in the layer, so this also
+  restores the old prompt wording.
+- **Render / Netlify:** redeploy the previous deploy (one click each). `model_answers` and
+  `solution_*` fields are ignored by old code; SQL `006`/`007` are additive (drop the two functions
+  only if you want).
 
 ---
 

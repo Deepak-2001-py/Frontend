@@ -200,7 +200,7 @@ Parameters:
     Description: Existing grading-pipeline Lambda, invoked asynchronously by "Start grading". Empty = off.
   GeminiModel:
     Type: String
-    Default: gemini-3.5-flash-preview
+    Default: gemini-3.5-flash
     Description: The one Gemini model for every AI call (grading, reading answer sheets, rubric drafting, assistant).
   GeminiSecretArn:
     Type: String
@@ -419,7 +419,7 @@ Parameters:
     Description: Optional SNS topic notified when the workers error.
   GeminiModel:
     Type: String
-    Default: gemini-3.5-flash-preview
+    Default: gemini-3.5-flash
     Description: The one Gemini model for every AI call (grading, reading answer sheets, rubric drafting, assistant).
   GeminiSecretArn:
     Type: String

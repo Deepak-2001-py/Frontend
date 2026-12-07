@@ -44,7 +44,7 @@ JSON_ATTEMPTS = 3
 def segregation_prompt(qp_text):
     """jsonifier.py get_prompt_segregation (the transcript is appended after it)."""
     return (
-        "You are a physics expert. You are given a Question Paper and a Text. Your task is to segregate the given Text into different answer numbers based on the Question Paper.\n"
+        "You are an expert examiner. You are given a Question Paper and a Text. Your task is to segregate the given Text into different answer numbers based on the Question Paper.\n"
         "If you are unsure about the answer number for a particular part of the text, reason based on the Question Paper to find the correct answer number.\n"
         "If you find any misnumbered answers in the provided Text based on the Question Paper, correct the answer number.\n"
         "If the text contains parts that do not have answer numbers, reason based on the Question Paper to assign the correct answer number to those parts.\n"

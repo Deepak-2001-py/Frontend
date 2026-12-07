@@ -21,10 +21,22 @@
       ]
     },
     {
-      "Sid": "ReparseChecksTheQuestionPaperExists",
+      "Sid": "ApprovedRubricFiles",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QP_Rubric/*/rubric_jsons/*",
+        "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QPRubricWithAnswers/*/rubric_jsons/*"
+      ]
+    },
+    {
+      "Sid": "ReparseChecksThePdfExists",
       "Effect": "Allow",
       "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QP_Rubric/*/QP_pdfs/*"
+      "Resource": [
+        "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QP_Rubric/*/QP_pdfs/*",
+        "arn:aws:s3:::PIPELINE_BUCKET/Data_warehouse/teachers/QPRubricWithAnswers/*/solution_pdfs/*"
+      ]
     },
     {
       "Sid": "ProfilePhotos",

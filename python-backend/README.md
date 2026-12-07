@@ -130,7 +130,7 @@ All functions: **Python 3.13, arm64**. API functions use layers `gradeant-python
 | `UPLOAD_BUCKET`, `UPLOAD_KEY_TEMPLATE` | `/uploadpdf` (off while empty) |
 | `SES_SENDER_EMAIL`, `CONTACT_INBOX` | Email |
 | `SNS_TOPIC_ARN`, `GRADING_FUNCTION_NAME` | Notifications, grading hand-off |
-| `GEMINI_MODEL` (default `gemini-3.5-flash-preview`) | The one model for every AI call |
+| `GEMINI_MODEL` (default `gemini-3.5-flash`) | The one model for every AI call |
 | `UPLOAD_LAYOUT` (upload only) | `template` (keys from `UPLOAD_KEY_TEMPLATE`) or `pipeline` (the pipeline's layout, §6) |
 | `PIPELINE_BUCKET`, `PIPELINE_ROOT` (workers + upload) | The pipeline's bucket and top folder (`Data_warehouse`) |
 | `GEMINI_API_KEY_ARN` / `GEMINI_API_KEY` (workers and workflow), `GRADE_ON_UPLOAD`, `GRADER_MAX_WORKERS` (workers) | Gemini key, grade-on-upload switch, questions graded in parallel |
@@ -324,7 +324,7 @@ On each function, open **Configuration**, then **Environment variables**, then *
 | `CONTACT_INBOX` | `contact@grade-ant.com` |
 | `GRADING_FUNCTION_NAME` | your grading-pipeline Lambda's name; needed by `gradeant-workflow` |
 | `SNS_TOPIC_ARN` | optional: "grades published" topic |
-| `GEMINI_MODEL` | `gemini-3.5-flash-preview` |
+| `GEMINI_MODEL` | `gemini-3.5-flash` |
 | `UPLOAD_BUCKET` | leave it out for now; `/uploadpdf` stays off until it's set (see §2) |
 
 #### Step 5: permissions (every function)
@@ -550,7 +550,7 @@ A port of `lambda_python_files/excute_jsonifier.py` + `jsonifier.py` and `grader
 | A student's "correction" replaced the paper's text, so a rewritten answer would be graded unnoticed | The paper's text is kept once in `ocr_answer`. On "Start grading", an answer whose correction keeps less than `CORRECTION_SIMILARITY_MIN` (0.6) of it is graded **and flagged** (`confidence`, `flag_reason: answer_rewritten_after_ocr`), so the paper goes to the teacher's review queue |
 | A repeated SQS message could reset corrected rows, delete a grade, or overwrite a teacher's mark edits | The grader skips a sheet whose rows were already graded, corrected or edited |
 
-**Unchanged on purpose:** every prompt (verbatim, pinned by tests against the original files), the S3 layout, the row fields (plus `graded_at`, and `method`/`persona` on the summary), the AI calls (since the Gemini-only change, every one uses `gemini-3.5-flash-preview`, the `GeminiModel` template parameter).
+**Unchanged on purpose:** every prompt (verbatim, pinned by tests against the original files), the S3 layout, the row fields (plus `graded_at`, and `method`/`persona` on the summary), the AI calls (since the Gemini-only change, every one uses `gemini-3.5-flash`, the `GeminiModel` template parameter).
 
 **Personas.** `balanced` is the original "QRee" persona. `strict` and `lenient` add one sentence each. Those sentences are placeholders marked `TODO(user, plan O5)` in `gradeant_common/pipeline/prompts.py`; replace them with your wording.
 

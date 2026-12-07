@@ -106,6 +106,33 @@ def extract_qa_pairs(qp_json, sol_json, standard_sol_json=None, *, include_std_a
         raise PipelineInputError(f'Question paper / answer JSON has an unexpected shape: {type(exc).__name__}: {exc}') from exc
 
 
+def rubric_has_answers(rubric_json):
+    """True when an approved rubric file carries any non-empty standard answer (the standard method)."""
+    for q in (rubric_json or {}).get('questions') or []:
+        for entry in [q, *(q.get('subparts') or [])]:
+            if isinstance(entry, dict) and str(entry.get('standard_answer') or '').strip():
+                return True
+    return False
+
+
+def rubric_index(rubric_json):
+    """Approved rubric file → {(id_part(question_number), subpart or None): entry}, for lookups by key
+    (the regrade). Entries without a question_number (older files) are left out."""
+    out = {}
+    for q in (rubric_json or {}).get('questions') or []:
+        if not isinstance(q, dict) or q.get('question_number') in (None, ''):
+            continue
+        qn = id_part(q['question_number'])
+        subparts = q.get('subparts')
+        if subparts:
+            for sp in subparts:
+                if isinstance(sp, dict) and sp.get('subpart'):
+                    out[(qn, str(sp['subpart']).strip() or None)] = sp
+        else:
+            out[(qn, None)] = q
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Prompts (grader_lambda.py L2221-2259)
 # ---------------------------------------------------------------------------

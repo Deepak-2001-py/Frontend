@@ -18,7 +18,9 @@ import {
   getParsedQuestions,
   getRubric,
   markQpUploaded,
+  markSolutionUploaded,
   reparseQuestionPaper,
+  reparseSolution,
   setGradingMethod,
   startGrading,
   type Assignment,
@@ -27,6 +29,7 @@ import {
   type Persona,
   type QpParseError,
   type RubricItem,
+  type SolutionParseError,
 } from '../../lib/workflow'
 
 /**
@@ -672,7 +675,7 @@ function SolutionStep({
   const [progress, setProgress] = useState<number | null>(null)
 
   async function upload() {
-    if (files.length === 0) return onError('Add the solution key PDF.')
+    if (files.length === 0) return onError('Add the answer key PDF.')
     setProgress(0)
     try {
       const renamed = files.map((f) => renameSolutionFile(f, assignment.assignment_id, assignment.qp_id))
@@ -681,6 +684,8 @@ function SolutionStep({
         renamed,
         setProgress,
       )
+      // Show "reading" at once; the reader itself is started by the upload, so a failure here is harmless.
+      await markSolutionUploaded(assignment.assignment_id).catch(() => undefined)
       apiCache.clearPrefix('workflow:')
       onDone()
     } catch (err) {
@@ -690,9 +695,14 @@ function SolutionStep({
   }
 
   return (
-    <Card title="Upload the standard solution">
-      <p className="ga-muted">This becomes the grading key. After upload you'll review &amp; edit each model answer.</p>
-      <FileDrop label="Drag & drop the solution key" hint="PDF · one model answer per question" files={files} onChange={setFiles} onReject={onError} />
+    <Card title="Upload the answer key">
+      <p className="ga-muted">
+        We'll read your key and match each answer to a question on the paper. You review and can edit every answer before grading.
+      </p>
+      {assignment.solution_status === 'solution_parsed' && (
+        <Notice tone="info">A key is already uploaded. Upload a new PDF only if you want to replace it.</Notice>
+      )}
+      <FileDrop label="Drag & drop the answer key" hint="PDF · model answers or a marking scheme" files={files} onChange={setFiles} onReject={onError} />
       {progress !== null && (
         <div style={{ marginTop: 16 }}>
           <ProgressBar percent={progress} />
@@ -703,15 +713,43 @@ function SolutionStep({
         <button type="button" className="ga-btn ga-btn-secondary" onClick={onBack}>
           Back
         </button>
-        <button type="button" className="ga-btn ga-btn-primary" disabled={progress !== null} onClick={upload}>
-          Review &amp; edit answers →
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {assignment.solution_status && progress === null && files.length === 0 && (
+            <button type="button" className="ga-btn ga-btn-secondary" onClick={onDone}>
+              Keep the current key
+            </button>
+          )}
+          <button type="button" className="ga-btn ga-btn-primary" disabled={progress !== null} onClick={upload}>
+            Upload &amp; review answers →
+          </button>
+        </div>
       </div>
     </Card>
   )
 }
 
 // ---- Step 4/5: review the rubric (AI draft, or answers matched from the key) ----
+
+const SOLUTION_ERROR_COPY: Record<string, string> = {
+  unreadable: "We couldn't read the answers in this PDF. Try again, or upload a clearer copy (a typed PDF works best).",
+  no_answers: "We didn't find any answers in this PDF. Check it's the answer key, not the question paper.",
+  too_long: 'This answer key is too long to read in one go. Type the model answers in below instead.',
+  too_large: 'This PDF is too large to read. Upload a smaller file (under 20 MB).',
+  no_match: "None of the key's answers match a question on this paper. Check it's the key for this question paper.",
+  timeout: 'Reading the answer key took too long. Try again.',
+  internal: 'Something went wrong while reading the answer key. Try again.',
+}
+const solutionErrorCopy = (e?: SolutionParseError | null) =>
+  (e && SOLUTION_ERROR_COPY[e.code]) || e?.message || SOLUTION_ERROR_COPY.internal
+
+const MATCH_PILL: Partial<Record<NonNullable<RubricItem['match']>, { label: string; tone: 'warning' | 'danger' }>> = {
+  missing: { label: 'Not found in key', tone: 'danger' },
+  whole_question: { label: 'Whole-question answer · check', tone: 'warning' },
+  joined_subparts: { label: 'Parts joined · check', tone: 'warning' },
+}
+
+/** m:ss for the reading timer. */
+const elapsed = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
 
 function RubricStep({
   assignment,
@@ -732,24 +770,62 @@ function RubricStep({
   const [persona, setPersona] = useState<Persona>((assignment.persona as Persona | undefined) ?? 'balanced')
   const [partial, setPartial] = useState(assignment.partial_credit ?? true)
   const [busy, setBusy] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  // Approving with questions that have no model answer asks once (decision O3).
+  const [confirmMissing, setConfirmMissing] = useState(false)
+  // When this screen started waiting for the key (opened, or Try again).
+  const [since, setSince] = useState(() => Date.now())
+
+  const standard = method === 'standard'
+  const key = rubric.data?.solution
+  const keyStatus = standard ? (key?.status ?? null) : null
+  const reading = keyStatus === 'solution_parsing'
+  const keyFailed = keyStatus === 'solution_parse_failed'
   const rows = items ?? rubric.data?.rubric ?? []
-  const generating = rubric.data?.qp_status === 'rubric_generating' || (!rubric.data?.rubric?.length && !rubric.error)
+  // Only the AI draft is "generating"; an empty standard rubric is a paper with no questions yet.
+  const generating = !standard && rubric.data?.qp_status === 'rubric_generating'
   const total = rows.reduce((s, r) => s + toNumber(r.max_marks), 0)
+  const noAnswer = standard ? rows.filter((r) => !(r.standard_answer ?? '').trim()) : []
 
-  // Poll while GradeFlow is still drafting the rubric / matching the key.
+  // Poll while GradeFlow drafts the rubric or reads the key; fast at first, then back off.
   useEffect(() => {
-    if (!generating || rubric.loading) return
-    const t = window.setTimeout(() => rubric.reload(), 4000)
+    if (!(generating || reading) || rubric.loading) return
+    const t = window.setTimeout(() => rubric.reload(true), pollDelay(Date.now() - since))
     return () => clearTimeout(t)
-  }, [generating, rubric])
+  }, [generating, reading, since, rubric])
 
-  const update = (i: number, patch: Partial<RubricItem>) => setItems(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  const update = (i: number, patch: Partial<RubricItem>) => {
+    setConfirmMissing(false)
+    setItems(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  }
+
+  async function tryAgain() {
+    setRetrying(true)
+    try {
+      await reparseSolution(assignment.assignment_id)
+      setSince(Date.now())
+      setItems(null)
+      rubric.reload(true)
+    } catch (err) {
+      onError(`Couldn't read the key again: ${(err as Error).message}`)
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   async function approve() {
+    if (noAnswer.length && !confirmMissing) {
+      setConfirmMissing(true)
+      return
+    }
     setBusy(true)
     try {
       if (method === 'ai') await setGradingMethod(assignment.assignment_id, 'ai', { persona, partial_credit: partial })
-      await approveRubric(assignment.assignment_id, rows)
+      // match / answer_confidence are display-only: send the rubric fields.
+      await approveRubric(
+        assignment.assignment_id,
+        rows.map(({ match: _m, answer_confidence: _c, ...r }) => r),
+      )
       onDone()
     } catch (err) {
       onError(`Couldn't approve the rubric: ${(err as Error).message}`)
@@ -760,49 +836,129 @@ function RubricStep({
 
   if (rubric.error) return <LoadError error={rubric.error} onRetry={() => rubric.reload()} />
 
+  const report = key?.report
   return (
     <Card
-      title={method === 'ai' ? 'Tune the AI grader' : 'Review & edit model answers'}
+      title={standard ? 'Review & edit model answers' : 'Tune the AI grader'}
       actions={<Pill>{rows.length} questions · {total} marks</Pill>}
     >
-      <p className="ga-muted">
-        {method === 'ai'
-          ? 'GradeFlow™ drafted a rubric from your reviewed questions. Adjust it or keep the defaults.'
-          : 'Each question is matched to its model answer from your key. Change wording, marks or criteria before grading.'}
-      </p>
+      {!standard && <p className="ga-muted">GradeFlow™ drafted a rubric from your reviewed questions. Adjust it or keep the defaults.</p>}
+
+      {standard && rubric.data && !reading && keyStatus === null && (
+        <Notice
+          tone="warning"
+          action={
+            <button type="button" className="ga-btn ga-btn-secondary ga-btn-sm" onClick={onBack}>
+              Upload key
+            </button>
+          }
+        >
+          No answer key uploaded yet. Upload one to fill in the model answers, or type them in below.
+        </Notice>
+      )}
+      {standard && keyFailed && (
+        <Notice
+          tone="danger"
+          action={
+            <div style={{ display: 'flex', gap: 8 }}>
+              {key?.reparse_available && (
+                <button type="button" className="ga-btn ga-btn-secondary ga-btn-sm" disabled={retrying} onClick={tryAgain}>
+                  {retrying ? 'Starting…' : 'Try again'}
+                </button>
+              )}
+              <button type="button" className="ga-btn ga-btn-secondary ga-btn-sm" onClick={onBack}>
+                Upload a different PDF
+              </button>
+            </div>
+          }
+        >
+          {solutionErrorCopy(key?.error)} You can also type the model answers in below.
+        </Notice>
+      )}
+      {standard && keyStatus === 'solution_parsed' && report && (
+        <p className="ga-muted">
+          Matched {report.matched} of {report.total} questions to an answer in your key.
+          {report.extra.length > 0 &&
+            ` ${report.extra.length} answer${report.extra.length === 1 ? '' : 's'} in the key didn't match a question (${report.extra.join(', ')}).`}{' '}
+          Check each answer, especially the flagged ones, before approving.
+        </p>
+      )}
+      {standard && key?.newer_than_approval && rubric.data?.suggested && (
+        <Notice
+          tone="info"
+          action={
+            <button type="button" className="ga-btn ga-btn-secondary ga-btn-sm" onClick={() => setItems(rubric.data?.suggested ?? null)}>
+              Use the new key's answers
+            </button>
+          }
+        >
+          A new answer key was read after you approved. Grading still uses the approved answers until you approve again.
+        </Notice>
+      )}
+
       {generating ? (
-        <Spinner label={method === 'ai' ? 'GradeFlow™ is drafting the rubric…' : 'Reading model answers · matching to questions…'} />
+        <Spinner label="GradeFlow™ is drafting the rubric…" />
+      ) : reading ? (
+        <Spinner label={`Reading your answer key… usually under a minute (${elapsed(clock() - since)})`} />
       ) : (
         <div className="ga-list">
-          {rows.map((r, i) => (
-            <div key={`${qLabel(r)}-${i}`} className="ga-item" style={{ alignItems: 'flex-start' }}>
-              <div style={{ flex: 1, minWidth: 220 }}>
-                <div className="ga-item-title">
-                  {qLabel(r)}
-                  {r.title ? ` · ${r.title}` : ''}
+          {rows.map((r, i) => {
+            const pill = standard && keyStatus === 'solution_parsed' && r.match ? MATCH_PILL[r.match] : undefined
+            const lowConfidence = standard && typeof r.answer_confidence === 'number' && r.answer_confidence < LOW_CONFIDENCE
+            return (
+              <div key={`${qLabel(r)}-${i}`} className="ga-item" style={{ alignItems: 'flex-start' }}>
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <div className="ga-item-title" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span>
+                      {qLabel(r)}
+                      {r.title ? ` · ${r.title}` : ''}
+                    </span>
+                    {pill && <Pill tone={pill.tone}>{pill.label}</Pill>}
+                    {lowConfidence && <Pill tone="warning">Low confidence</Pill>}
+                  </div>
+                  {standard && (
+                    <div className="ga-item-meta" style={{ marginTop: 8 }}>
+                      Model answer
+                    </div>
+                  )}
+                  {standard && (
+                    <textarea
+                      className="ga-textarea"
+                      style={{ marginTop: 4 }}
+                      value={r.standard_answer ?? ''}
+                      placeholder="The answer the grader compares against"
+                      onChange={(e) => update(i, { standard_answer: e.target.value })}
+                      aria-label={`${qLabel(r)} model answer`}
+                    />
+                  )}
+                  {standard && (
+                    <div className="ga-item-meta" style={{ marginTop: 8 }}>
+                      Marking notes (optional)
+                    </div>
+                  )}
+                  <textarea
+                    className="ga-textarea"
+                    style={{ marginTop: standard ? 4 : 8, minHeight: standard ? 56 : undefined }}
+                    value={r.criteria ?? ''}
+                    placeholder={standard ? 'How marks are awarded, e.g. 1 mark for the method' : 'What earns the marks'}
+                    onChange={(e) => update(i, { criteria: e.target.value })}
+                    aria-label={`${qLabel(r)} ${standard ? 'marking notes' : 'criteria'}`}
+                  />
                 </div>
-                <textarea
-                  className="ga-textarea"
-                  style={{ marginTop: 8 }}
-                  value={r.criteria ?? ''}
-                  placeholder={method === 'ai' ? 'What earns the marks' : 'Model answer'}
-                  onChange={(e) => update(i, { criteria: e.target.value })}
-                  aria-label={`${qLabel(r)} criteria`}
-                />
+                <div className="ga-field" style={{ width: 90, marginBottom: 0 }}>
+                  <label htmlFor={`marks-${i}`}>Marks</label>
+                  <input
+                    id={`marks-${i}`}
+                    type="number"
+                    min={0}
+                    className="ga-input"
+                    value={r.max_marks}
+                    onChange={(e) => update(i, { max_marks: toNumber(e.target.value) })}
+                  />
+                </div>
               </div>
-              <div className="ga-field" style={{ width: 90, marginBottom: 0 }}>
-                <label htmlFor={`marks-${i}`}>Marks</label>
-                <input
-                  id={`marks-${i}`}
-                  type="number"
-                  min={0}
-                  className="ga-input"
-                  value={r.max_marks}
-                  onChange={(e) => update(i, { max_marks: toNumber(e.target.value) })}
-                />
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
       {method === 'ai' && (
@@ -825,12 +981,26 @@ function RubricStep({
           </label>
         </div>
       )}
+      {confirmMissing && noAnswer.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <Notice tone="warning">
+            {noAnswer.map(qLabel).join(', ')} {noAnswer.length === 1 ? 'has' : 'have'} no model answer.{' '}
+            {noAnswer.length === 1 ? 'It' : 'They'} will be graded from the question and marking notes only, like AI grading.
+            Approve anyway, or add the answers first.
+          </Notice>
+        </div>
+      )}
       <div className="ga-row-between" style={{ marginTop: 20 }}>
         <button type="button" className="ga-btn ga-btn-secondary" onClick={onBack}>
           Back
         </button>
-        <button type="button" className="ga-btn ga-btn-primary" disabled={busy || generating || rows.length === 0} onClick={approve}>
-          {busy ? 'Saving…' : 'Approve · final verification →'}
+        <button
+          type="button"
+          className="ga-btn ga-btn-primary"
+          disabled={busy || generating || reading || rows.length === 0}
+          onClick={approve}
+        >
+          {busy ? 'Saving…' : confirmMissing && noAnswer.length ? 'Approve anyway →' : 'Approve · final verification →'}
         </button>
       </div>
     </Card>
@@ -863,13 +1033,37 @@ function VerifyStep({
       { ok: parsed, title: 'Question paper attached', detail: `${assignment.question_count ?? '–'} questions detected`, step: 'question' },
       { ok: parsed, title: 'Parsed questions reviewed', detail: 'Question text and marks confirmed', step: 'review' },
       { ok: !!assignment.method, title: 'Grading method chosen', detail: method === 'ai' ? 'AI grading · GradeFlow™ rubric' : 'Standard solution · graded against your key', step: 'method' },
+    ]
+    if (method === 'standard') {
+      const key = rubric.data?.solution
+      const rows = rubric.data?.rubric ?? []
+      const typedIn = rows.length > 0 && rows.every((r) => (r.standard_answer ?? '').trim())
+      const read = key?.status === 'solution_parsed'
+      list.push({
+        ok: read || typedIn,
+        title: 'Answer key read',
+        detail: read
+          ? key?.report
+            ? `${key.report.matched} of ${key.report.total} questions matched`
+            : 'Read'
+          : typedIn
+            ? 'Model answers typed in'
+            : key?.status === 'solution_parsing'
+              ? 'Still reading…'
+              : key?.status === 'solution_parse_failed'
+                ? "Couldn't be read"
+                : 'No key uploaded',
+        step: 'solution',
+      })
+    }
+    list.push(
       {
         ok: status === 'rubric_reviewed',
         title: method === 'ai' ? 'Rubric approved' : 'All model answers reviewed',
         detail: status === 'rubric_reviewed' ? 'Approved' : 'Not approved yet',
         step: 'rubric',
       },
-    ]
+    )
     if (assignment.total_marks !== undefined) {
       list.push({
         ok: rubricTotal === assignment.total_marks,
@@ -879,7 +1073,7 @@ function VerifyStep({
       })
     }
     return list
-  }, [assignment, method, status, rubricTotal])
+  }, [assignment, method, status, rubricTotal, rubric.data])
 
   const done = items.filter((i) => i.ok).length
   const ready = done === items.length

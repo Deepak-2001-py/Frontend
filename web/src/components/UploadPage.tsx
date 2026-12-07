@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useAlerts } from '../hooks/useAlerts'
 import { apiCache } from '../lib/apiCache'
+import { markSolutionUploaded } from '../lib/workflow'
 import {
   formatFileSize,
   renameSolutionFile,
@@ -175,6 +176,8 @@ export default function UploadPage({ copy }: { copy: UploadPageCopy }) {
         // New submission: cached assignment lists/grades are stale now.
         apiCache.clearPrefix('student-data:')
         apiCache.clearPrefix('grades:')
+        // An answer key: show it as being read at once (the upload itself starts the reader; non-fatal).
+        if (uploadType === 'answer' && metadata.assignmentId) await markSolutionUploaded(metadata.assignmentId).catch(() => undefined)
         resetForm()
         redirectToCorrection(metadata)
       } else {

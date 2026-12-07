@@ -52,7 +52,7 @@ Environment
   SUBMISSIONS_TABLE     default "GradeAnt_Submissions"
   ANNOUNCEMENTS_TABLE   default "GradeAnt_Announcements"
   FLAG_CONFIDENCE       default 0.75 — rows with a lower `confidence` are spot-checked
-  GEMINI_MODEL          default gemini-3.5-flash-preview — the one model for every AI call
+  GEMINI_MODEL          default gemini-3.5-flash — the one model for every AI call
   GEMINI_API_KEY(_ARN)  the Gemini key (value, or a Secrets Manager secret)
   GRADING_FUNCTION_NAME optional — Lambda invoked (async) per submission on startGrading
   SNS_TOPIC_ARN         optional — "grades published" notification
@@ -74,9 +74,9 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-from gradeant_common import ai, config, dynamo, qp_questions
+from gradeant_common import ai, config, dynamo, qp_questions, solution_questions
 from gradeant_common.dynamo import from_dynamo as _from_dynamo, query_all as _query_all, scan_all as _scan_all, to_dynamo as _to_dynamo
-from gradeant_common.pipeline import qp_schema
+from gradeant_common.pipeline import qp_schema, solution_schema
 from gradeant_common.dispatch import operations
 from gradeant_common.http import ApiError, create_response, json_default as _json_default
 
@@ -287,10 +287,12 @@ def _assignment_view(item, by_student=None):
         if entry['details'] or entry['summary'] is not None:
             submitted += 1
     # Large or internal fields stay out of list/detail payloads (questions come from getParsedQuestions).
-    hidden = ('rubric', 'teacher_id', 'questions', 'qp_source_etag', 'qp_parse_model')
+    hidden = ('rubric', 'teacher_id', 'questions', 'qp_source_etag', 'qp_parse_model',
+              'model_answers', 'solution_source_etag', 'solution_parse_model', 'solution_match')
     view = {k: v for k, v in item.items() if k not in hidden}
     view.update({
         **state,
+        **solution_questions.solution_state(item),
         'question_count': len(questions) or item.get('question_count'),
         'total_marks': sum(_num(q.get('max_marks')) for q in questions) or item.get('total_marks'),
         'submitted': submitted,
@@ -467,12 +469,20 @@ def set_grading_method(body, caller):
         # A new method means a new rubric: AI drafts one in the background,
         # standard starts from the questions for the teacher to fill in.
         status = 'rubric_generating' if method == 'ai' else 'rubric_generated'
-        expr += ', qp_status = :s REMOVE rubric'
+        expr += ', qp_status = :s REMOVE rubric, rubric_file_written'
         values[':s'] = status
     assignments_table.update_item(
         Key={'assignment_id': assignment_id}, UpdateExpression=expr,
         ExpressionAttributeNames={'#m': 'method'}, ExpressionAttributeValues=values,
     )
+    if changed_method and qp_questions.stored_questions(item):
+        # The old approval must never be graded (the grader ignores a "pending" file). Best effort: the
+        # DB no longer says rubric_reviewed, so Start grading is refused until the teacher approves again.
+        try:
+            solution_questions.write_pending_rubric(item)
+        except Exception as exc:  # noqa: BLE001
+            print(json.dumps({'level': 'error', 'msg': 'pending rubric file not written',
+                              'assignmentId': assignment_id, 'error': type(exc).__name__}))
     if changed_method and method == 'ai':
         _invoke_self({'operation': 'draftRubric', 'assignment_id': assignment_id})
     return {'qp_status': status}
@@ -488,24 +498,51 @@ def _default_rubric(questions):
     } for q in questions]
 
 
+def _solution_view(item, questions):
+    """The answer key's state for the rubric screen (SOLUTION_PARSE_PLAN.md §1.5)."""
+    state = solution_questions.solution_state(item)
+    answers = _from_dynamo(item['model_answers']) if isinstance(item.get('model_answers'), list) else None
+    parsed_at, reviewed_at = item.get('solution_parsed_at'), item.get('rubric_reviewed_at')
+    return {
+        'status': state['solution_status'],
+        'error': state['solution_parse_error'],
+        'parsed_at': parsed_at,
+        'report': solution_schema.match_answers(questions, answers)[1] if answers and questions else None,
+        'newer_than_approval': bool(answers and parsed_at and reviewed_at and item.get('qp_status') == 'rubric_reviewed'
+                                    and parsed_at > reviewed_at),
+        'reparse_available': qp_questions.reparse_available(),
+    }
+
+
 def get_rubric(body, caller):
     _require(caller, 'teacher', 'admin')
     (assignment_id,) = _required(body, 'assignment_id')
     item = _load_assignment(assignment_id, caller)
     status = item.get('qp_status')
+    questions = _from_dynamo(_questions(item))
+    solution = _solution_view(item, questions)
+    answers = (_from_dynamo(item['model_answers'])
+               if item.get('method') == 'standard' and isinstance(item.get('model_answers'), list) else None)
     if item.get('rubric'):
-        return {'qp_status': status, 'rubric': item['rubric']}
+        out = {'qp_status': status, 'rubric': item['rubric'], 'solution': solution}
+        # A key read after the approval: offered, never applied on its own (the approved snapshot keeps grading).
+        if answers and solution['newer_than_approval']:
+            out['suggested'] = solution_schema.rubric_with_answers(_from_dynamo(item['rubric']), questions, answers)
+        return out
     if status == 'rubric_generating':
-        return {'qp_status': status, 'rubric': []}
-    return {'qp_status': status, 'rubric': _default_rubric(_questions(item))}
+        return {'qp_status': status, 'rubric': [], 'solution': solution}
+    base = _default_rubric(questions)
+    return {'qp_status': status, 'solution': solution,
+            'rubric': solution_schema.rubric_with_answers(base, questions, answers) if answers else base}
 
 
 def approve_rubric(body, caller):
     _require(caller, 'teacher', 'admin')
     assignment_id, rubric = _required(body, 'assignment_id', 'rubric')
-    _load_assignment(assignment_id, caller)
+    item = _load_assignment(assignment_id, caller)
     if not isinstance(rubric, list) or not rubric:
         raise ApiError(400, 'rubric must be a non-empty list.')
+    with_answers = item.get('method') == 'standard'  # decision O6: model answers only for the standard method
     clean = []
     for r in rubric:
         if not isinstance(r, dict) or r.get('question_number') in (None, ''):
@@ -513,19 +550,72 @@ def approve_rubric(body, caller):
         marks = _num(r.get('max_marks'), -1)
         if marks < 0:
             raise ApiError(400, f"Invalid max_marks for Q{r.get('question_number')}.")
-        clean.append({
+        entry = {
             'question_number': r['question_number'],
             'subpart': r.get('subpart') or None,
             'title': str(r.get('title') or '')[:200],
             'max_marks': marks,
             'criteria': str(r.get('criteria') or '')[:4000],
-        })
+        }
+        if with_answers and r.get('standard_answer'):
+            entry['standard_answer'] = str(r['standard_answer'])[:solution_schema.MAX_ANSWER]
+        clean.append(entry)
+    if len(json.dumps(clean, default=_json_default).encode('utf-8')) > solution_schema.MAX_TOTAL_BYTES:
+        raise ApiError(400, 'The rubric is too long to store.')
+    version = int(_num(item.get('rubric_version'), 0)) + 1
+    stored = qp_questions.stored_questions(item)
+    try:  # The grader's file first (like confirm_questions): a failure is visible and nothing is approved.
+        written = solution_questions.write_rubric_files(item, _from_dynamo(stored) if stored else None, clean, version=version,
+                                                       method='standard' if with_answers else 'ai')
+    except Exception:  # noqa: BLE001
+        raise ApiError(502, "The grading files couldn't be written. Please try again.") from None
     assignments_table.update_item(
         Key={'assignment_id': assignment_id},
-        UpdateExpression='SET rubric = :r, qp_status = :s, rubric_reviewed_at = :t, rubric_reviewed_by = :u',
-        ExpressionAttributeValues={':r': _to_dynamo(clean), ':s': 'rubric_reviewed', ':t': _now(), ':u': caller['user_id']},
+        UpdateExpression='SET rubric = :r, qp_status = :s, rubric_reviewed_at = :t, rubric_reviewed_by = :u, '
+                         'rubric_version = :v, rubric_file_written = :w',
+        ExpressionAttributeValues={':r': _to_dynamo(clean), ':s': 'rubric_reviewed', ':t': _now(), ':u': caller['user_id'],
+                                   ':v': version, ':w': written},
     )
     return {'qp_status': 'rubric_reviewed'}
+
+
+def mark_solution_uploaded(body, caller):
+    """Right after the answer key's PUT: show "reading…" at once; never moves a parsed key back."""
+    _require(caller, 'teacher', 'admin')
+    (assignment_id,) = _required(body, 'assignment_id')
+    item = _load_assignment(assignment_id, caller)
+    try:
+        assignments_table.update_item(
+            Key={'assignment_id': assignment_id},
+            UpdateExpression='SET solution_status = :s, solution_parse_requested_at = :t REMOVE solution_parse_error',
+            ConditionExpression=Attr('qp_id').eq(item['qp_id'])
+            & (Attr('solution_status').not_exists() | Attr('solution_status').ne('solution_parsed')),
+            ExpressionAttributeValues={':s': 'solution_parsing', ':t': _now()},
+        )
+    except ClientError as e:
+        if e.response.get('Error', {}).get('Code') != 'ConditionalCheckFailedException':
+            raise
+        return {'ok': True, 'solution_status': item.get('solution_status')}
+    return {'ok': True, 'solution_status': 'solution_parsing'}
+
+
+def reparse_solution(body, caller):
+    """"Try again" for the answer key: the jsonifier reads the uploaded key again (an SQS message)."""
+    _require(caller, 'teacher', 'admin')
+    (assignment_id,) = _required(body, 'assignment_id')
+    item = _load_assignment(assignment_id, caller)
+    if not qp_questions.reparse_available():
+        raise ApiError(503, "Re-reading isn't set up on this server; upload the answer key again.")
+    if not solution_questions.solution_pdf_exists(item):
+        raise ApiError(409, 'Upload the answer key first.')
+    assignments_table.update_item(
+        Key={'assignment_id': assignment_id},
+        UpdateExpression='SET solution_status = :s, solution_parse_requested_at = :t REMOVE solution_parse_error',
+        ConditionExpression=Attr('qp_id').eq(item['qp_id']),
+        ExpressionAttributeValues={':s': 'solution_parsing', ':t': _now()},
+    )
+    solution_questions.send_solution_parse(item['assignment_id'], item['qp_id'])
+    return {'ok': True, 'solution_status': 'solution_parsing'}
 
 
 def start_grading(body, caller):
@@ -567,7 +657,11 @@ def _trigger_grading(assignment, student_id):
             'method': assignment.get('method'),
             'persona': assignment.get('persona', 'balanced'),
             'partial_credit': assignment.get('partial_credit', True),
-            'rubric': assignment.get('rubric', []),
+            # Model answers stay out of the message (they reach the grader through the approved rubric file).
+            'rubric': [{k: v for k, v in r.items() if k != 'standard_answer'} if isinstance(r, dict) else r
+                       for r in assignment.get('rubric', [])],
+            # Only when approve_rubric wrote that file: the grader then waits for a file at least this new.
+            **({'rubric_version': assignment.get('rubric_version')} if assignment.get('rubric_file_written') is True else {}),
         }, default=_json_default).encode(),
     )
 
@@ -1264,8 +1358,8 @@ def draft_rubric(assignment_id):
         persona = item.get('persona', 'balanced')
         partial = 'Award method marks (partial credit) for correct working.' if item.get('partial_credit', True) else 'Award marks only for correct final answers.'
         text = _ask_ai(
-            'You write marking rubrics for STEM homework. For each question, give a short title and concise criteria '
-            'saying exactly what earns the marks (key steps, expected result with units/sign, common errors to penalise). '
+            'You write marking rubrics for homework and exams in any subject. For each question, give a short title and concise criteria '
+            'saying exactly what earns the marks (the key points or steps, the expected final answer where there is one, common errors to penalise). '
             'Keep each question\'s max_marks exactly as given. Use an empty string for subpart when there is none.',
             [{'role': 'user', 'content': f"Grading persona: {persona}. {partial}\n\nQuestions:\n{listing}"}],
             effort='medium',
@@ -1308,6 +1402,8 @@ OPERATIONS = {
     'getParsedQuestions': get_parsed_questions,
     'markQpUploaded': mark_qp_uploaded,
     'reparseQuestionPaper': reparse_question_paper,
+    'markSolutionUploaded': mark_solution_uploaded,
+    'reparseSolution': reparse_solution,
     'confirmQuestions': confirm_questions,
     'setGradingMethod': set_grading_method,
     'getRubric': get_rubric,

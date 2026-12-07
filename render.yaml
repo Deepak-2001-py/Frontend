@@ -37,8 +37,8 @@ services:
       # ---- AI (Gemini Flash, paid tier for student data) ----
       - key: GEMINI_API_KEY
         sync: false
-      - key: GEMINI_MODEL           # the one model for every AI call (preview: may change or be retired)
-        value: gemini-3.5-flash-preview
+      - key: GEMINI_MODEL           # the one model for every AI call (check it before each release)
+        value: gemini-3.5-flash
       # ---- AWS: only uploads, profile photos and the grading queue (IAM user gradeant-render) ----
       - key: AWS_ACCESS_KEY_ID
         sync: false

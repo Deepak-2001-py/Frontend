@@ -147,7 +147,7 @@ You can deploy without email; leave `SES_SENDER_EMAIL` empty and no email is sen
 
 ## B5. The Gemini key and the grading Lambda
 
-1. **Gemini**: a paid-tier API key (Google AI Studio), stored in Secrets Manager as a plain string (`GeminiSecretArn`) or passed as `GeminiApiKey` (NoEcho). The one model for all AI is `GeminiModel` (`gemini-3.5-flash-preview`, a preview: Google may change or retire it).
+1. **Gemini**: a paid-tier API key (Google AI Studio), stored in Secrets Manager as a plain string (`GeminiSecretArn`) or passed as `GeminiApiKey` (NoEcho). The one model for all AI is `GeminiModel` (`gemini-3.5-flash`: Google may retire model names, so check it before each release).
 2. **Grading Lambda:** note the name of your existing grading-pipeline function. It's the one the current workflow Lambda invokes; check its `GRADING_FUNCTION_NAME` variable. This is **`GRADING_FUNCTION_NAME`** until B15 switches it to `gradeant-grader`.
 
 ## B6. Build the zips
@@ -508,7 +508,7 @@ Point a route's integration back at its old Lambda, then **Deploy API** to `dev`
 | `PipelineBucketName` | The pipeline's bucket (today `assignmentgrader`). Empty = workers get no S3/secret permissions. |
 | `PipelineRoot` | `Data_warehouse` (top folder of the layout) |
 | `GeminiSecretArn` | The secret from step 1 |
-| `GeminiModel` | `gemini-3.5-flash-preview`: the one model for grading, reading answer sheets, rubric drafting and the assistant (change here, no code change) |
+| `GeminiModel` | `gemini-3.5-flash`: the one model for grading, reading answer sheets, rubric drafting and the assistant (change here, no code change) |
 | `GradeOnUpload` | `true` = grade as soon as a parsed sheet lands (as today). `false` = store answers ungraded and wait for the teacher's "Start grading". |
 | `JsonifierQueueArn`, `GraderQueueArn` | The SQS queues that receive the bucket's S3 events (step 2) |
 | `PipelineQueuesEnabled` | `false` until step 5 |
@@ -624,7 +624,7 @@ Defaults match `backend/.env.example`. Change them only if your setup differs.
 | `APP_BASE_URL` | `app.yaml` `urls.production.web` | Web address used in invite links |
 | `PIPELINE_BUCKET`, `PIPELINE_ROOT`, `PIPELINE_BUCKET_REGION` | –, `Data_warehouse`, `AWS_DATA_REGION` | Pipeline bucket (required by the workers; no default), top folder, bucket Region |
 | `GEMINI_API_KEY_ARN` (`GEMINI_API_KEY` locally) | – | Gemini key for the workers |
-| `GEMINI_MODEL`, `PIPELINE_LLM` | `gemini-3.5-flash-preview`, `gemini` | The one model, and the provider |
+| `GEMINI_MODEL`, `PIPELINE_LLM` | `gemini-3.5-flash`, `gemini` | The one model, and the provider |
 | `GRADE_ON_UPLOAD` | `true` | Grade when a parsed sheet lands, or store it ungraded for "Start grading" |
 | `GRADER_MAX_WORKERS`, `GRADER_TEMPERATURE`, `PIPELINE_LLM_RETRIES` | 4, 0.6, 3 | Questions graded in parallel, model temperature, attempts per model call |
 | `UPLOAD_LAYOUT` | `template` | `/uploadpdf` keys: `template` (`UPLOAD_KEY_TEMPLATE`) or `pipeline` |

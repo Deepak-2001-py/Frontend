@@ -33,6 +33,7 @@ SUPPORTED = {
     'workflow': {
         **{op: _TEACHERS for op in (
             'listAssignments', 'getAssignment', 'createAssignment', 'getParsedQuestions', 'markQpUploaded', 'reparseQuestionPaper', 'confirmQuestions',
+            'markSolutionUploaded', 'reparseSolution',
             'setGradingMethod', 'getRubric', 'approveRubric', 'startGrading', 'getGradingRun', 'listSubmissions',
             'listFlagged', 'acceptFlagged', 'publishGrades', 'remindStudent', 'askAssistant', 'getGradingQueue',
             'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',

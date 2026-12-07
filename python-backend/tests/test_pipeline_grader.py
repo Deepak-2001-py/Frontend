@@ -168,7 +168,7 @@ def test_llm_retries_then_succeeds(monkeypatch):
     monkeypatch.setenv('GEMINI_API_KEY', 'k')
     calls = _fake_genai(monkeypatch, [_ApiError(429, 'RESOURCE_EXHAUSTED'), _ApiError(503, 'UNAVAILABLE'), '{"ok": 1}'])
     client = llm.get_client('grade')
-    assert client.model == llm.DEFAULT_MODEL == 'gemini-3.5-flash-preview'
+    assert client.model == llm.DEFAULT_MODEL == 'gemini-3.5-flash'
     assert client.generate('hi', temperature=0.6) == '{"ok": 1}'
     assert len(calls) == 3 and calls[0]['config'] == {'temperature': 0.6, 'max_output_tokens': None}
 
@@ -199,7 +199,7 @@ def test_llm_needs_key_and_transcribes_inline(monkeypatch):
     calls = _fake_genai(monkeypatch, ['page text'])
     out = llm.get_client('parse').transcribe_pdf(b'%PDF-1', 'read it', temperature=0.2, max_output_tokens=100)
     assert out == 'page text'
-    assert calls[0]['model'] == 'gemini-3.5-flash-preview'  # one model for every purpose
+    assert calls[0]['model'] == 'gemini-3.5-flash'  # one model for every purpose
     assert calls[0]['contents'] == [('part', 'application/pdf', 6), 'read it']
 
 

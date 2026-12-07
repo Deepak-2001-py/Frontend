@@ -154,6 +154,8 @@ permissions:
     getParsedQuestions: [teacher, admin]
     markQpUploaded: [teacher, admin]
     reparseQuestionPaper: [teacher, admin]
+    markSolutionUploaded: [teacher, admin]
+    reparseSolution: [teacher, admin]
     confirmQuestions: [teacher, admin]
     setGradingMethod: [teacher, admin]
     getRubric: [teacher, admin]
@@ -210,7 +212,7 @@ permissions:
 #  Deployment target: THE line to change to move GradeAnt between hosts
 # ---------------------------------------------------------------------------
 #  aws     everything on AWS: API on Lambda, DynamoDB, Secrets Manager, SES,
-#          Gemini (gemini-3.5-flash-preview), grading pipeline on Lambda.
+#          Gemini (gemini-3.5-flash), grading pipeline on Lambda.
 #  hybrid  free-tier MVP: web on Netlify, Node API on Render, Supabase
 #          Postgres instead of DynamoDB; only the grading pipeline (S3, SQS,
 #          Lambda, Gemini Flash) stays on AWS. See backend/FREE_TIER_HYBRID_PLAN.md.
@@ -227,7 +229,7 @@ deployments:
   aws:
     providers:
       database: dynamodb             # dynamodb | supabase  (Node API and the Python grader)
-      ai: gemini                     # gemini | off  (the one model: GEMINI_MODEL, gemini-3.5-flash-preview)
+      ai: gemini                     # gemini | off  (the one model: GEMINI_MODEL, gemini-3.5-flash)
       email: ses                     # ses | log
       secrets: aws                   # aws (Secrets Manager ARNs allowed) | env (environment only)
       grading: lambda                # lambda (async invoke) | sqs ("Start grading" via a queue)

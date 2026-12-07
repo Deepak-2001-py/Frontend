@@ -1,0 +1,87 @@
+{
+  "_comment": "Shared by python-backend/tests/test_solution_parse.py and backend/test (Node solutionSchema.js). Change both sides together.",
+  "reply": {
+    "answers": [
+      {"question_number": "Q1", "subpart": null, "answer": "Binding energy is the energy needed to split a nucleus.", "marking_notes": "1 mark definition", "confidence": 0.95},
+      {"question_number": "2", "subpart": null, "answer": "F = kx for both parts.", "marking_notes": null, "confidence": 0.8},
+      {"question_number": "3(a)", "subpart": null, "answer": "pV = nRT", "marking_notes": null, "confidence": 0.9},
+      {"question_number": "3", "subpart": "b", "answer": "T rises.", "marking_notes": "award if direction right", "confidence": 0.7},
+      {"question_number": "5b", "subpart": null, "answer": "42", "marking_notes": "", "confidence": 1.2},
+      {"question_number": "7", "subpart": null, "answer": "An extra answer.", "marking_notes": null, "confidence": 0.9},
+      {"question_number": "Section B", "subpart": null, "answer": "Heading, not an answer", "marking_notes": null, "confidence": 0.9},
+      {"question_number": "8", "subpart": null, "answer": "   ", "marking_notes": null, "confidence": 0.9},
+      {"question_number": "1", "subpart": null, "answer": "Or: the mass defect times c squared.", "marking_notes": null, "confidence": 0.6, "student_id": "x"}
+    ]
+  },
+  "stored": [
+    {"question_number": "1", "subpart": null, "answer": "Binding energy is the energy needed to split a nucleus.\n\nOr: the mass defect times c squared.", "marking_notes": "1 mark definition", "confidence": 0.95, "truncated": false},
+    {"question_number": "2", "subpart": null, "answer": "F = kx for both parts.", "marking_notes": "", "confidence": 0.8, "truncated": false},
+    {"question_number": "3", "subpart": "a", "answer": "pV = nRT", "marking_notes": "", "confidence": 0.9, "truncated": false},
+    {"question_number": "3", "subpart": "b", "answer": "T rises.", "marking_notes": "award if direction right", "confidence": 0.7, "truncated": false},
+    {"question_number": "5b", "subpart": null, "answer": "42", "marking_notes": "", "confidence": 1.0, "truncated": false},
+    {"question_number": "7", "subpart": null, "answer": "An extra answer.", "marking_notes": "", "confidence": 0.9, "truncated": false}
+  ],
+  "questions": [
+    {"question_number": "1", "subpart": null, "question": "Define binding energy.", "max_marks": 2},
+    {"question_number": "2", "subpart": "a", "question": "State Hooke's law.", "max_marks": 3},
+    {"question_number": "2", "subpart": "b", "question": "Use it for a spring.", "max_marks": 4},
+    {"question_number": "3", "subpart": null, "question": "Describe the gas.", "max_marks": 5},
+    {"question_number": "4", "subpart": null, "question": "Unanswered.", "max_marks": 1},
+    {"question_number": "5", "subpart": "b", "question": "Compute it.", "max_marks": 2}
+  ],
+  "rows": [
+    {"question_number": "1", "subpart": null, "answer": "Binding energy is the energy needed to split a nucleus.\n\nOr: the mass defect times c squared.", "marking_notes": "1 mark definition", "confidence": 0.95, "match": "exact"},
+    {"question_number": "2", "subpart": "a", "answer": "F = kx for both parts.", "marking_notes": "", "confidence": 0.8, "match": "whole_question"},
+    {"question_number": "2", "subpart": "b", "answer": "F = kx for both parts.", "marking_notes": "", "confidence": 0.8, "match": "whole_question"},
+    {"question_number": "3", "subpart": null, "answer": "(a) pV = nRT\n(b) T rises.", "marking_notes": "(b) award if direction right", "confidence": 0.7, "match": "joined_subparts"},
+    {"question_number": "4", "subpart": null, "answer": "", "marking_notes": "", "confidence": null, "match": "missing"},
+    {"question_number": "5", "subpart": "b", "answer": "42", "marking_notes": "", "confidence": 1.0, "match": "exact"}
+  ],
+  "report": {"matched": 5, "total": 6, "missing": ["Q4"], "extra": ["Q7"]},
+  "rubric_items": [
+    {"question_number": "1", "subpart": null, "title": "Define binding energy.", "max_marks": 2, "criteria": ""},
+    {"question_number": "2", "subpart": "a", "title": "State Hooke's law.", "max_marks": 3, "criteria": "Teacher's own"},
+    {"question_number": "2", "subpart": "b", "title": "Use it for a spring.", "max_marks": 4, "criteria": ""},
+    {"question_number": "3", "subpart": null, "title": "Describe the gas.", "max_marks": 5, "criteria": ""},
+    {"question_number": "4", "subpart": null, "title": "Unanswered.", "max_marks": 1, "criteria": ""},
+    {"question_number": "5", "subpart": "b", "title": "Compute it.", "max_marks": 2, "criteria": ""}
+  ],
+  "rubric_with_answers": [
+    {"question_number": "1", "subpart": null, "title": "Define binding energy.", "max_marks": 2, "criteria": "1 mark definition", "standard_answer": "Binding energy is the energy needed to split a nucleus.\n\nOr: the mass defect times c squared.", "match": "exact", "answer_confidence": 0.95},
+    {"question_number": "2", "subpart": "a", "title": "State Hooke's law.", "max_marks": 3, "criteria": "Teacher's own", "standard_answer": "F = kx for both parts.", "match": "whole_question", "answer_confidence": 0.8},
+    {"question_number": "2", "subpart": "b", "title": "Use it for a spring.", "max_marks": 4, "criteria": "", "standard_answer": "F = kx for both parts.", "match": "whole_question", "answer_confidence": 0.8},
+    {"question_number": "3", "subpart": null, "title": "Describe the gas.", "max_marks": 5, "criteria": "(b) award if direction right", "standard_answer": "(a) pV = nRT\n(b) T rises.", "match": "joined_subparts", "answer_confidence": 0.7},
+    {"question_number": "4", "subpart": null, "title": "Unanswered.", "max_marks": 1, "criteria": "", "standard_answer": "", "match": "missing", "answer_confidence": null},
+    {"question_number": "5", "subpart": "b", "title": "Compute it.", "max_marks": 2, "criteria": "", "standard_answer": "42", "match": "exact", "answer_confidence": 1.0}
+  ],
+  "rubric_json_standard": {
+    "source": "approved", "method": "standard", "rubric_version": 3,
+    "questions": [
+      {"question_number": "1", "rubric": "1 mark definition", "standard_answer": "Binding energy is the energy needed to split a nucleus.\n\nOr: the mass defect times c squared."},
+      {"question_number": "2", "rubric": "", "subparts": [
+        {"subpart": "a", "rubric": "Teacher's own", "standard_answer": "F = kx for both parts."},
+        {"subpart": "b", "rubric": "", "standard_answer": "F = kx for both parts."}
+      ]},
+      {"question_number": "3", "rubric": "(b) award if direction right", "standard_answer": "(a) pV = nRT\n(b) T rises."},
+      {"question_number": "4", "rubric": "", "standard_answer": ""},
+      {"question_number": "5", "rubric": "", "subparts": [
+        {"subpart": "b", "rubric": "", "standard_answer": "42"}
+      ]}
+    ]
+  },
+  "rubric_json_ai": {
+    "source": "approved", "method": "ai", "rubric_version": 1,
+    "questions": [
+      {"question_number": "1", "rubric": "1 mark definition"},
+      {"question_number": "2", "rubric": "", "subparts": [
+        {"subpart": "a", "rubric": "Teacher's own"},
+        {"subpart": "b", "rubric": ""}
+      ]},
+      {"question_number": "3", "rubric": "(b) award if direction right"},
+      {"question_number": "4", "rubric": ""},
+      {"question_number": "5", "rubric": "", "subparts": [
+        {"subpart": "b", "rubric": ""}
+      ]}
+    ]
+  }
+}

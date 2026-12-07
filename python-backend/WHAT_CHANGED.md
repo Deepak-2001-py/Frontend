@@ -237,5 +237,32 @@ The most complete test is **`tests/test_upload_pipeline.py::test_end_to_end_uplo
 
 **Things to know:**
 - `gemini-3.5-flash-preview` is a **preview** model. Google can change or retire it. Changing it later is only a setting (`GEMINI_MODEL`), with no code change.
+- **Update 7 Dec 2026:** `gemini-3.5-flash-preview` started answering 404 for our key. The default is now
+  **`gemini-3.5-flash`** everywhere (code, `render.yaml`, `config/app.yaml`, the templates).
 - "effort" (a Claude-only setting) has no Gemini equivalent and is ignored.
 - `lambda_python_files/` is untouched. It is still your way back.
+
+---
+
+## 10. Update: prompts that fit any subject (2026-12-07)
+
+The grading prompts no longer say the course is Nuclear Physics. GradeAnt grades any subject, and an
+answer key can be for any subject too (`SOLUTION_PARSE_PLAN.md`, decision D3). Only these phrases changed;
+every other word is still the original's:
+
+| Where | Before | Now |
+|---|---|---|
+| Grader persona | "QRee, the Nuclear Physics Undergraduate TA", "highly knowledgeable in nuclear physics" | "QRee, an experienced undergraduate TA for this course", "highly knowledgeable in the subject of this assignment" |
+| Grading rules | "Use a range when judging numerical correctness" | "When an answer is a number, use a range when judging its correctness" |
+| Rules with a model answer | "Accept numerical answers within a reasonable range", "Accept equivalent physical units (e.g. 10 cm = 100 mm)" | "Accept answers that are numbers within a reasonable range", "Accept equivalent forms of the same answer (e.g. equivalent expressions, units or wording)" |
+| Feedback | "Evaluate the student submission in Nuclear Physics…", "TA for Nuclear Physics" | "Evaluate the student submission…", "TA for this course" |
+| Answer-sheet reader | "You are a physics expert." | "You are an expert examiner." |
+| AI rubric draft (Render + Python API) | "marking rubrics for STEM homework… expected result with units/sign" | "marking rubrics for homework and exams in any subject… the expected final answer where there is one" |
+
+**How it's checked:** the old tests still compare our prompts with the original Lambdas, after swapping
+exactly the phrases above (`SUBJECT_NEUTRAL` in `tests/test_pipeline_grading.py`). So any other change
+still fails a test. A new test (`test_every_pipeline_prompt_is_subject_neutral`) fails if a subject word
+comes back in any pipeline prompt.
+
+**Going back:** the prompts live in the `gradeant-python-common` layer. Re-select the previous layer
+version on both functions to restore the old wording.

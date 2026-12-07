@@ -265,7 +265,7 @@ const config = {
   gemini: {
     apiKey: str('GEMINI_API_KEY'),
     apiKeyArn: str('GEMINI_API_KEY_ARN'),
-    model: str('GEMINI_MODEL', 'gemini-3.5-flash-preview'),
+    model: str('GEMINI_MODEL', 'gemini-3.5-flash'),
   },
 }
 

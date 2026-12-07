@@ -161,9 +161,9 @@ FUNCTIONS = {
     'jsonifier': {
         'kind': 'worker',
         'routes': [],
-        'description': 'grading pipeline: answer-sheet PDF to JSON in the question paper schema, and question-paper PDF to questions (SQS)',
+        'description': 'grading pipeline: answer-sheet PDF to JSON in the question paper schema, question-paper PDF to questions, answer-key PDF to model answers (SQS)',
         'aws': ['dynamodb', 'secrets', 's3'],
-        'tables': ['GradeAnt_Assignments'],  # question-paper parse state (gradeant_common/assignments.py)
+        'tables': ['GradeAnt_Assignments'],  # question-paper and answer-key parse state (gradeant_common/assignments.py)
         'secrets': ['gemini'],
         'layers': ['pipeline-deps', 'common'],
         'memory': 2048,  # PyMuPDF + whole PDFs in memory
@@ -173,7 +173,7 @@ FUNCTIONS = {
             'PIPELINE_ROOT': '!Ref PipelineRoot',
             'GEMINI_API_KEY_ARN': '!Ref GeminiSecretArn',
             'GEMINI_API_KEY': '!Ref GeminiApiKey',
-            # database: supabase → the two QP parse functions (backend/sql/004) via PostgREST
+            # database: supabase → the QP and answer-key parse functions (backend/sql/004, 006) via PostgREST
             'DATABASE_PROVIDER': '!Ref DatabaseProvider',
             'SUPABASE_URL': '!Ref SupabaseUrl',
             'SUPABASE_SERVICE_ROLE_KEY': '!Ref SupabaseServiceRoleKey',

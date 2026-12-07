@@ -109,10 +109,20 @@ def grader():
     return importlib.reload(importlib.import_module('grader'))
 
 
+def approved(rubric=RUBRIC, *, with_answers=True, version=1):
+    """RUBRIC as approveRubric writes it (source "approved"); without answers = the AI method."""
+    out = json.loads(json.dumps(rubric))
+    if not with_answers:
+        for q in out['questions']:
+            for entry in [q, *q.get('subparts', [])]:
+                entry.pop('standard_answer', None)
+    return {'source': 'approved', 'method': 'standard' if with_answers else 'ai', 'rubric_version': version, **out}
+
+
 def _seed(with_solution=False, qp=True):
     if qp:
         s3io.write_json(BUCKET, LAYOUT.qp_schema_json(with_solution), QP_JSON)
-        s3io.write_json(BUCKET, LAYOUT.rubric_json(with_solution), RUBRIC)
+        s3io.write_json(BUCKET, LAYOUT.rubric_json(with_solution), approved(with_answers=with_solution))
     if with_solution:
         s3io.write_text(BUCKET, LAYOUT.solution_pdf, '%PDF')
     key = LAYOUT.parsed_json(SID)
@@ -152,12 +162,32 @@ def _load_original_grader(monkeypatch):
 
 # --- B1: parity with the original -------------------------------------------
 
+# The one deliberate change to the original prompts (SOLUTION_PARSE_PLAN.md decision D3, 2026-12-07):
+# the subject wording. Everything else must still match the original word for word.
+SUBJECT_NEUTRAL = [
+    ('Persona: QRee, the Nuclear Physics Undergraduate TA', 'Persona: QRee, an experienced undergraduate TA for this course'),
+    ('highly knowledgeable in nuclear physics.', 'highly knowledgeable in the subject of this assignment.'),
+    ('3. Use a range when judging numerical correctness.', '3. When an answer is a number, use a range when judging its correctness.'),
+    ('3. Accept numerical answers within a reasonable range.', '3. Accept answers that are numbers within a reasonable range.'),
+    ('4. Accept equivalent physical units (e.g. 10 cm = 100 mm).',
+     '4. Accept equivalent forms of the same answer (e.g. equivalent expressions, units or wording).'),
+    ('Evaluate the student submission in Nuclear Physics using the', 'Evaluate the student submission using the'),
+    ('a seasoned undergraduate TA for Nuclear Physics.', 'a seasoned undergraduate TA for this course.'),
+]
+
+
+def _neutral(text):
+    for old, new in SUBJECT_NEUTRAL:
+        text = text.replace(old, new)
+    return text
+
+
 def test_prompt_matches_original(monkeypatch):
     original = _load_original_grader(monkeypatch)
     plain = {'question': 'Q?', 'student_answer': 'A.', 'rubric': 'R', 'max_marks': 5, 'question_number': 1, 'subpart': None}
     for pair in (plain, dict(plain, standard_answer='S'), dict(plain, rubric=None)):
-        assert grading.build_eval_prompt(pair) == original._build_evaluation_prompt(pair)
-        assert grading.build_feedback_prompt(pair, 3, 'why') == original._build_feedback_call(pair, 3, 'why')
+        assert grading.build_eval_prompt(pair) == _neutral(original._build_evaluation_prompt(pair))
+        assert grading.build_feedback_prompt(pair, 3, 'why') == _neutral(original._build_feedback_call(pair, 3, 'why'))
     strict = grading.build_eval_prompt(plain, 'strict', partial_credit=False)
     assert 'No partial credit' in strict and 'Strictness' in strict
 

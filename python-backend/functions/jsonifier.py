@@ -9,17 +9,22 @@ Port of lambda_python_files/excute_jsonifier.py + jsonifier.py, plus the questio
   <root>/teachers/QP_Rubric/<aid>__<qp>/QP_pdfs/<qp>.pdf
       the teacher's question paper: parsed into questions (pipeline.qp_parse), stored on the
       assignment (gradeant_common.assignments) and turned into the schema files the pipeline reads.
+  <root>/teachers/QPRubricWithAnswers/<aid>__<qp>/solution_pdfs/<aid>_<qp>_answer.pdf
+      the teacher's answer key: read into model answers (pipeline.solution_parse) and stored on the
+      assignment only (model_answers, solution_* fields; SOLUTION_PARSE_PLAN.md). No S3 writes: the
+      rubric file the grader reads is written when the teacher approves the rubric.
 
-and with {"type": "parse_qp", "assignment_id", "qp_id"} bodies (the API's re-parse button).
+and with {"type": "parse_qp" | "parse_solution", "assignment_id", "qp_id"} bodies (the API's re-read buttons).
 
 Returns {"batchItemFailures": [...]}: only failed messages go back to the queue. Anything else
-(solutions, parsed files) is acknowledged and skipped; so is an answer sheet that was already parsed
+(parsed files, answer keys whose name isn't the one the API writes) is acknowledged and skipped; so is an answer sheet that was already parsed
 and a question paper whose exact PDF was already parsed (idempotent).
 
 Question-paper failures: an unreadable paper is recorded at once (qp_parse_failed); a transient error
 (model or database down) is retried, and the LAST attempt (QP_PARSE_MAX_ATTEMPTS, default 2; keep it
 below the queue's maxReceiveCount) records qp_parse_failed instead of failing, so the assignment never
-stays "parsing" after its message is dead-lettered.
+stays "parsing" after its message is dead-lettered. Answer keys follow the same rules
+(solution_parse_failed; codes unreadable, no_answers, too_long, too_large, no_match, internal).
 
 Settings: PIPELINE_BUCKET, PIPELINE_ROOT, GEMINI_API_KEY(_ARN), GEMINI_MODEL, DATABASE_PROVIDER,
 SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY(_ARN), ASSIGNMENTS_TABLE (dynamodb), QP_PARSE_MAX_ATTEMPTS,
@@ -30,7 +35,9 @@ from datetime import datetime, timezone
 from gradeant_common import assignments
 from gradeant_common.config import env_int
 from gradeant_common.http import log
-from gradeant_common.pipeline import PipelineInputError, jsonify, llm, paths, qp_parse, qp_schema, s3io, sqs
+from gradeant_common.pipeline import (PipelineInputError, jsonify, llm, paths, qp_parse, qp_schema, s3io,
+                                     solution_parse, solution_schema, sqs)
+from gradeant_common.pipeline.solution_schema import SolutionParseError
 
 # Short fixed messages shown to the teacher; never model output or PDF text.
 QP_ERRORS = {
@@ -38,6 +45,14 @@ QP_ERRORS = {
     'too_large': 'The question paper PDF is too large to read.',
     'structure_locked': "The new paper's questions don't match the one students have already answered.",
     'internal': 'Reading the question paper failed. Please try again.',
+}
+SOLUTION_ERRORS = {
+    'unreadable': "We couldn't read the answers from this PDF.",
+    'no_answers': "We didn't find any answers in this PDF.",
+    'too_long': 'The answer key is too long to read. Type the answers in instead.',
+    'too_large': 'The answer key PDF is too large to read.',
+    'no_match': "This doesn't look like the answer key for this question paper: none of its answers match a question.",
+    'internal': 'Reading the answer key failed. Please try again.',
 }
 # The grader file while some marks are still missing: no questions, so a student sheet that arrives
 # early fails and is retried instead of being graded without marks. Confirming the questions (API)
@@ -129,11 +144,91 @@ def parse_question_paper(bucket, layout, attempt=1):
     return 'question paper parsed' if outcome == 'applied' else 'skipped (question paper replaced meanwhile)'
 
 
+def _get_pdf(bucket, key):
+    """→ (object, etag, size), or None when the PDF is gone."""
+    try:
+        obj = s3io.s3().get_object(Bucket=bucket, Key=key)
+    except Exception as exc:  # noqa: BLE001
+        if getattr(exc, 'response', {}).get('Error', {}).get('Code') in ('NoSuchKey', '404'):
+            return None
+        raise
+    return obj, (obj.get('ETag') or '').strip('"'), obj.get('ContentLength') or 0
+
+
+def _fail_solution(layout, etag, code):
+    outcome = assignments.solution_parse_finish(layout.assignment_id, layout.qp_id, etag, {
+        'solution_status': 'solution_parse_failed',
+        'solution_parse_error': {'code': code, 'message': SOLUTION_ERRORS[code]},
+        'solution_parse_failed_at': now_iso(),
+    })
+    log('warning', 'jsonifier: solution parse failed', assignment_id=layout.assignment_id,
+        qp_id=layout.qp_id, code=code, stored=outcome)
+    return f'answer key failed ({code})'
+
+
+def parse_solution(bucket, layout, attempt=1):
+    """The answer key → item.model_answers. Returns a short outcome; raises on a transient error."""
+    got = _get_pdf(bucket, layout.solution_pdf)
+    if got is None:
+        return 'skipped (answer key PDF is gone)'
+    obj, etag, size = got
+    began = assignments.solution_parse_begin(layout.assignment_id, layout.qp_id, etag, now_iso())
+    if began['result'] != 'started':
+        return f'skipped (answer key {began["result"]})'
+    if size > env_int('QP_PARSE_MAX_BYTES', 20 * 1024 * 1024):  # Gemini's inline-PDF limit
+        return _fail_solution(layout, etag, 'too_large')
+
+    questions = began.get('questions') or None
+    try:
+        answers = solution_parse.parse_pdf(obj['Body'].read(), llm.get_client('parse'), questions=questions)
+    except SolutionParseError as exc:
+        return _fail_solution(layout, etag, exc.code if exc.code in SOLUTION_ERRORS else 'unreadable')
+    except PipelineInputError:
+        return _fail_solution(layout, etag, 'unreadable')
+    except Exception:
+        if attempt >= max_attempts():
+            return _fail_solution(layout, etag, 'internal')
+        raise
+
+    # Matching happens when the answers are read (any upload order works); this only catches a key
+    # for a different paper. With no parsed paper yet there is nothing to compare.
+    report = None
+    if questions:
+        _, report = solution_schema.match_answers(questions, answers)
+        if report['matched'] == 0:
+            return _fail_solution(layout, etag, 'no_match')
+
+    try:
+        outcome = assignments.solution_parse_finish(layout.assignment_id, layout.qp_id, etag, {
+            'solution_status': 'solution_parsed',
+            'model_answers': answers,
+            'solution_answer_count': len(answers),
+            'solution_match': report,
+            'solution_parsed_at': now_iso(),
+            'solution_parse_model': llm.model_name(),
+        }, ['solution_parse_error', 'solution_parse_failed_at'])
+    except Exception:
+        if attempt >= max_attempts():
+            return _fail_solution(layout, etag, 'internal')
+        raise
+    log('info', 'jsonifier: answer key parsed', assignment_id=layout.assignment_id, qp_id=layout.qp_id,
+        answers=len(answers), matched=report and report['matched'], questions=report and report['total'],
+        stored=outcome)
+    return 'answer key parsed' if outcome == 'applied' else 'skipped (answer key replaced meanwhile)'
+
+
 def parse_upload(bucket, key, attempt=1):
     """Returns a short outcome string; raises on anything that should be retried."""
     s3io.check_bucket(bucket)
     if '/QP_pdfs/' in key and key.lower().endswith('.pdf'):
         return parse_question_paper(bucket, paths.parse_qp_key(key), attempt)
+    if '/solution_pdfs/' in key and key.lower().endswith('.pdf'):
+        try:
+            layout = paths.parse_solution_key(key)
+        except PipelineInputError:
+            # e.g. a key uploaded by the old site under another name: never retry it three times.
+            return 'skipped (not a solution key)'
+        return parse_solution(bucket, layout, attempt)
     if '/original_pdf/' not in key or not key.lower().endswith('.pdf'):
         return 'skipped (not a student answer sheet)'
     layout, kind, student_id = paths.parse_student_key(key)
@@ -147,12 +242,21 @@ def parse_upload(bucket, key, attempt=1):
     return 'parsed'
 
 
-def run_qp_job(job, attempt=1):
-    """The re-parse button: same work as a fresh upload of the stored PDF (ids validated, never trusted)."""
+def _job_layout(job):
     aid, qp_id = job.get('assignment_id'), job.get('qp_id')
     if not paths.valid_id(aid) or not paths.valid_id(qp_id):
-        raise PipelineInputError('parse_qp job needs plain assignment_id and qp_id')
-    return parse_question_paper(paths.pipeline_bucket(), paths.Layout(paths.pipeline_root(), aid, qp_id), attempt)
+        raise PipelineInputError(f'{job.get("type")} job needs plain assignment_id and qp_id')
+    return paths.Layout(paths.pipeline_root(), aid, qp_id)
+
+
+def run_qp_job(job, attempt=1):
+    """The re-parse button: same work as a fresh upload of the stored PDF (ids validated, never trusted)."""
+    return parse_question_paper(paths.pipeline_bucket(), _job_layout(job), attempt)
+
+
+def run_solution_job(job, attempt=1):
+    """The answer key's Try again button: same work as a fresh upload of the stored key."""
+    return parse_solution(paths.pipeline_bucket(), _job_layout(job), attempt)
 
 
 def lambda_handler(event, context):
@@ -163,14 +267,15 @@ def lambda_handler(event, context):
     for message_id, record in sqs.messages(event):
         attempt = sqs.receive_count(record)
         try:
-            job = sqs.qp_parse_job(record)
+            job = sqs.pipeline_job(record)
             if job is not None:
-                outcome = run_qp_job(job, attempt)
+                run = run_solution_job if job['type'] == sqs.SOLUTION_PARSE_TYPE else run_qp_job
+                outcome = run(job, attempt)
                 log('info', 'jsonifier: ' + outcome, messageId=message_id, requestId=request_id)
                 continue
             for bucket, key in sqs.s3_objects(record):
                 outcome = parse_upload(bucket, key, attempt)
-                if outcome.startswith(('skipped', 'question paper')):
+                if outcome.startswith(('skipped', 'question paper', 'answer key')):
                     log('info', 'jsonifier: ' + outcome, key=key, messageId=message_id, requestId=request_id)
         except Exception as exc:  # noqa: BLE001 — every failure goes back to the queue, then the DLQ
             log('error', 'jsonifier: message failed', messageId=message_id, requestId=request_id,

@@ -135,8 +135,8 @@ export async function draftRubric(assignmentId) {
     try {
       text = await askAI({
         system:
-          'You write marking rubrics for STEM homework. For each question, give a short title and concise criteria ' +
-          'saying exactly what earns the marks (key steps, expected result with units/sign, common errors to penalise). ' +
+          'You write marking rubrics for homework and exams in any subject. For each question, give a short title and concise criteria ' +
+          'saying exactly what earns the marks (the key points or steps, the expected final answer where there is one, common errors to penalise). ' +
           "Keep each question's max_marks exactly as given. Use an empty string for subpart when there is none.",
         messages: [{ role: 'user', content: `Grading persona: ${pyStr(persona)}. ${partial}\n\nQuestions:\n${listing}` }],
         effort: 'medium',

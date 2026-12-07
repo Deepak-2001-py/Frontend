@@ -17,7 +17,7 @@ from typing import Optional, Protocol
 from .. import secrets
 from ..config import env, env_int
 
-DEFAULT_MODEL = 'gemini-3.5-flash-preview'
+DEFAULT_MODEL = 'gemini-3.5-flash'
 PURPOSES = ('grade', 'parse')
 
 

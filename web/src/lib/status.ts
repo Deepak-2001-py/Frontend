@@ -92,3 +92,15 @@ export const GRADES_STATUS_META: Record<GradesStatus, { label: string; tone: Ton
   teacher_reviewing: { label: 'In review', tone: 'warning' },
   published: { label: 'Published', tone: 'success' },
 }
+
+/**
+ * The answer key's own status (standard method). Kept apart from qp_status, which carries the
+ * question-paper and rubric states, so it is never shown in the paper's status pill.
+ */
+export type SolutionStatus = 'solution_parsing' | 'solution_parsed' | 'solution_parse_failed'
+
+export const SOLUTION_STATUS_META: Record<SolutionStatus, { label: string; tone: Tone }> = {
+  solution_parsing: { label: 'Reading answer key…', tone: 'brand' },
+  solution_parsed: { label: 'Answer key read', tone: 'success' },
+  solution_parse_failed: { label: "Couldn't read the key", tone: 'danger' },
+}

@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { triggerGrading } from '../../aws/lambda.js'
 import { storage } from '../../aws/s3.js'
-import { sendQpParse } from '../../aws/sqs.js'
+import { sendQpParse, sendSolutionParse } from '../../aws/sqs.js'
 import config from '../../config/index.js'
 import { HttpError, badRequest, conflict, isConditionalCheckFailed } from '../../lib/errors.js'
 import { num, pyStr, sortBy, trunc, truthy } from '../../lib/py.js'
@@ -22,6 +22,7 @@ import {
   putSubmissionStatus,
   qpState,
   questions,
+  solutionState,
   storedQuestions,
   required,
   requireRole,
@@ -29,6 +30,15 @@ import {
   usersById,
 } from './context.js'
 import { marksComplete, totalMarks, writeSchemaFiles } from './qpSchema.js'
+import {
+  MAX_ANSWER,
+  MAX_RUBRIC_BYTES,
+  matchAnswers,
+  rubricWithAnswers,
+  solutionKey,
+  writePendingRubric,
+  writeRubricFiles,
+} from './solutionSchema.js'
 
 const shortId = () => randomUUID().replace(/-/g, '').slice(0, 10)
 
@@ -90,10 +100,12 @@ export async function getParsedQuestions(body, caller) {
     marks_complete: stored ? marksComplete(item.questions) : qs.length > 0,
     // D5: text and marks can be edited; adding / removing questions isn't offered.
     editable_structure: false,
-    reparse_available: config.drivers.qpParse === 'sqs' && Boolean(config.qpParse.queueUrl),
+    reparse_available: reparseAvailable(),
     qp_parsed_at: item.qp_parsed_at ?? null,
   }
 }
+
+const reparseAvailable = () => config.drivers.qpParse === 'sqs' && Boolean(config.qpParse.queueUrl)
 
 // States the paper can still be (re)read in (python-backend/QP_PARSE_PLAN.md §1.4).
 const PARSEABLE = ['qp_uploaded', 'qp_parsing', 'qp_parsed', 'qp_parse_failed']
@@ -218,7 +230,7 @@ export async function setGradingMethod(body, caller) {
     // A new method means a new rubric: AI drafts one in the background,
     // standard starts from the questions for the teacher to fill in.
     status = method === 'ai' ? 'rubric_generating' : 'rubric_generated'
-    expression += ', qp_status = :s REMOVE rubric'
+    expression += ', qp_status = :s REMOVE rubric, rubric_file_written'
     values[':s'] = status
   }
   await wf.updateAssignment(assignmentId, {
@@ -226,6 +238,15 @@ export async function setGradingMethod(body, caller) {
     ExpressionAttributeNames: { '#m': 'method' },
     ExpressionAttributeValues: values,
   })
+  if (changedMethod && storedQuestions(item)) {
+    // The old approval must never be graded: the grader ignores a "pending" file. Best effort: the
+    // DB no longer says rubric_reviewed, so Start grading is refused until the teacher approves again.
+    try {
+      await writePendingRubric(item)
+    } catch (err) {
+      console.error(JSON.stringify({ level: 'error', msg: 'pending rubric file not written', assignmentId, error: err?.name }))
+    }
+  }
   if (changedMethod && method === 'ai') await enqueueJob({ type: 'draftRubric', assignment_id: assignmentId })
   return { qp_status: status }
 }
@@ -240,21 +261,47 @@ export function defaultRubric(qs) {
   }))
 }
 
+/** The answer key's state for the rubric screen (SOLUTION_PARSE_PLAN.md §1.5). */
+function solutionView(item, qs) {
+  const { solution_status: status, solution_parse_error: error } = solutionState(item)
+  const answers = Array.isArray(item.model_answers) ? item.model_answers : null
+  const parsedAt = item.solution_parsed_at ?? null
+  const reviewedAt = item.rubric_reviewed_at ?? null
+  return {
+    status,
+    error,
+    parsed_at: parsedAt,
+    report: answers && qs.length ? matchAnswers(qs, answers).report : null,
+    newer_than_approval: Boolean(answers && parsedAt && reviewedAt && item.qp_status === 'rubric_reviewed' && parsedAt > reviewedAt),
+    reparse_available: reparseAvailable(),
+  }
+}
+
 export async function getRubric(body, caller) {
   requireRole(caller, 'teacher', 'admin')
   const [assignmentId] = required(body, 'assignment_id')
   const item = await loadAssignment(assignmentId, caller)
   const status = item.qp_status ?? null
-  if (truthy(item.rubric)) return { qp_status: status, rubric: item.rubric }
-  if (status === 'rubric_generating') return { qp_status: status, rubric: [] }
-  return { qp_status: status, rubric: defaultRubric(await questions(item)) }
+  const qs = await questions(item)
+  const solution = solutionView(item, qs)
+  const answers = item.method === 'standard' && Array.isArray(item.model_answers) ? item.model_answers : null
+  if (truthy(item.rubric)) {
+    const out = { qp_status: status, rubric: item.rubric, solution }
+    // A key read after the approval: offered, never applied on its own (the approved snapshot keeps grading).
+    if (answers && solution.newer_than_approval) out.suggested = rubricWithAnswers(item.rubric, qs, answers)
+    return out
+  }
+  if (status === 'rubric_generating') return { qp_status: status, rubric: [], solution }
+  const base = defaultRubric(qs)
+  return { qp_status: status, rubric: answers ? rubricWithAnswers(base, qs, answers) : base, solution }
 }
 
 export async function approveRubric(body, caller) {
   requireRole(caller, 'teacher', 'admin')
   const [assignmentId, rubric] = required(body, 'assignment_id', 'rubric')
-  await loadAssignment(assignmentId, caller)
+  const assignment = await loadAssignment(assignmentId, caller)
   if (!Array.isArray(rubric) || !rubric.length) throw badRequest('rubric must be a non-empty list.')
+  const withAnswers = assignment.method === 'standard' // decision O6: model answers only for the standard method
   const clean = rubric.map((r) => {
     if (!r || typeof r !== 'object' || Array.isArray(r) || r.question_number === undefined || r.question_number === null || r.question_number === '') {
       throw badRequest('Every rubric item needs a question_number.')
@@ -269,13 +316,69 @@ export async function approveRubric(body, caller) {
       criteria: trunc(pyStr(truthy(r.criteria) ? r.criteria : ''), 4000),
     }
     if (truthy(r.subpart)) item.subpart = r.subpart
+    if (withAnswers && truthy(r.standard_answer)) item.standard_answer = trunc(pyStr(r.standard_answer), MAX_ANSWER)
     return item
   })
+  if (Buffer.byteLength(JSON.stringify(clean)) > MAX_RUBRIC_BYTES) throw badRequest('The rubric is too long to store.')
+  const version = num(assignment.rubric_version, 0) + 1
+  // The grader's file first (like confirmQuestions): a failure is visible and nothing is approved.
+  let written
+  try {
+    written = await writeRubricFiles(assignment, storedQuestions(assignment), clean, { version, method: withAnswers ? 'standard' : 'ai' })
+  } catch {
+    throw new HttpError(502, "The grading files couldn't be written. Please try again.")
+  }
   await wf.updateAssignment(assignmentId, {
-    UpdateExpression: 'SET rubric = :r, qp_status = :s, rubric_reviewed_at = :t, rubric_reviewed_by = :u',
-    ExpressionAttributeValues: { ':r': clean, ':s': 'rubric_reviewed', ':t': now(), ':u': caller.user_id },
+    UpdateExpression:
+      'SET rubric = :r, qp_status = :s, rubric_reviewed_at = :t, rubric_reviewed_by = :u, rubric_version = :v, rubric_file_written = :w',
+    ExpressionAttributeValues: { ':r': clean, ':s': 'rubric_reviewed', ':t': now(), ':u': caller.user_id, ':v': version, ':w': written },
   })
   return { qp_status: 'rubric_reviewed' }
+}
+
+/**
+ * The web app calls this right after the answer key's PUT, so the rubric screen shows "reading…" at
+ * once. The worker stays the authority; a parsed key is never moved back (the worker may be done).
+ */
+export async function markSolutionUploaded(body, caller) {
+  requireRole(caller, 'teacher', 'admin')
+  const [assignmentId] = required(body, 'assignment_id')
+  const item = await loadAssignment(assignmentId, caller)
+  try {
+    await wf.updateAssignment(assignmentId, {
+      UpdateExpression: 'SET solution_status = :s, solution_parse_requested_at = :t REMOVE solution_parse_error',
+      // (<> is true when the field is missing, in DynamoDB and in the Postgres translator alike.)
+      ConditionExpression: 'qp_id = :qp AND solution_status <> :parsed',
+      ExpressionAttributeValues: { ':s': 'solution_parsing', ':t': now(), ':qp': item.qp_id, ':parsed': 'solution_parsed' },
+    })
+    return { ok: true, solution_status: 'solution_parsing' }
+  } catch (err) {
+    if (!isConditionalCheckFailed(err)) throw err
+    return { ok: true, solution_status: item.solution_status ?? null }
+  }
+}
+
+/** "Try again" for the answer key: the jsonifier reads the uploaded key again (an SQS message). */
+export async function reparseSolution(body, caller) {
+  requireRole(caller, 'teacher', 'admin')
+  const [assignmentId] = required(body, 'assignment_id')
+  const item = await loadAssignment(assignmentId, caller)
+  if (!reparseAvailable()) throw new HttpError(503, "Re-reading isn't set up on this server; upload the answer key again.")
+  if (config.storage.uploadLayout === 'pipeline' && config.storage.pipelineBucket) {
+    try {
+      await storage().head(config.storage.pipelineBucket, solutionKey(item.assignment_id, item.qp_id))
+    } catch {
+      throw conflict('Upload the answer key first.')
+    }
+  }
+  // Status first: a parsed key would otherwise be skipped as a repeat delivery of the same PDF.
+  await wf.updateAssignment(assignmentId, {
+    UpdateExpression: 'SET solution_status = :s, solution_parse_requested_at = :t REMOVE solution_parse_error',
+    ConditionExpression: 'qp_id = :qp',
+    ExpressionAttributeValues: { ':s': 'solution_parsing', ':t': now(), ':qp': item.qp_id },
+  })
+  await sendSolutionParse(item.assignment_id, item.qp_id)
+  return { ok: true, solution_status: 'solution_parsing' }
 }
 
 /** Teacher side of the fan-in gate: every corrected submission is graded now. */
@@ -296,7 +399,10 @@ export async function startGrading(body, caller) {
       method: item.method ?? null,
       persona: item.persona ?? 'balanced',
       partial_credit: item.partial_credit ?? true,
-      rubric: item.rubric ?? [],
+      // Model answers stay out of the message (they reach the grader through the approved rubric file).
+      rubric: (item.rubric ?? []).map(({ standard_answer: _, ...r }) => r),
+      // Only when approveRubric wrote that file: the grader then waits for a file at least this new.
+      ...(item.rubric_file_written === true ? { rubric_version: item.rubric_version } : {}),
     })
     triggered += 1
   }

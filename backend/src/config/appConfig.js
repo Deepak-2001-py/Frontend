@@ -37,6 +37,7 @@ export const SUPPORTED = {
     ...Object.fromEntries(
       [
         'listAssignments', 'getAssignment', 'createAssignment', 'getParsedQuestions', 'markQpUploaded', 'reparseQuestionPaper', 'confirmQuestions',
+        'markSolutionUploaded', 'reparseSolution',
         'setGradingMethod', 'getRubric', 'approveRubric', 'startGrading', 'getGradingRun', 'listSubmissions',
         'listFlagged', 'acceptFlagged', 'publishGrades', 'remindStudent', 'askAssistant', 'getGradingQueue',
         'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',

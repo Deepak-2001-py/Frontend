@@ -1,6 +1,6 @@
 // The AI behind the GradeFlow assistant and rubric drafting: Gemini (Google Gen AI SDK,
 // @google/genai) with the one model used everywhere in GradeAnt (GEMINI_MODEL, default
-// gemini-3.5-flash-preview). The prompts are the callers' own, unchanged from
+// gemini-3.5-flash). The prompts are the callers' own, unchanged from
 // lambda_python_files/workflow.py (python-backend/gradeant_common/ai.py is the Python twin).
 //
 //   AI_DRIVER=gemini   (deployment providers.ai: gemini)  calls Gemini

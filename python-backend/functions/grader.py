@@ -3,16 +3,23 @@
 Port of lambda_python_files/grader_lambda.py. Two entry shapes:
 
   SQS (S3 event for <root>/students/assignments/<aid>__<qp>/Parsed_pdfs/JSON/<student>.json)
-      Loads the question paper, rubric and parsed answers, builds the QA pairs and
-      - GRADE_ON_UPLOAD=true  (default, as the original): grades and writes rows + summary
+      Loads the question paper, the APPROVED rubric file and the parsed answers, builds the QA pairs and
+      - GRADE_ON_UPLOAD=true  (default, as the original): grades and writes rows + summary, but only
+        once the teacher has approved the rubric; before that the rows are stored ungraded
       - GRADE_ON_UPLOAD=false: writes the rows ungraded (no marks, no summary) and waits for
         the teacher's "Start grading".
+      The rubric file (rubric_jsons/<qp>_rubric.json) is written by the API's approveRubric with
+      "source": "approved" (SOLUTION_PARSE_PLAN.md §1.5). Any other file (the old QP_rubric Lambda's
+      auto rubric, a "pending" file after the method changed) is ignored. Standard answers come from
+      that file, so the order in which the key and the student's sheet arrive no longer matters.
       Returns {"batchItemFailures": [...]}: only failed messages go back to the queue.
 
   Asynchronous invoke from gradeant-workflow startGrading (payload pinned by
   tests/test_grader_contract.py): {assignment_id, qp_id, student_id, method, persona,
-  partial_credit, rubric}. Regrades the student's (student-corrected) rows in place with the
-  payload's rubric and persona, then writes the summary last. Raises on failure, so Lambda
+  partial_credit, rubric[, rubric_version]}. Regrades the student's (student-corrected) rows in place
+  with the payload's rubric and persona, and the standard answers of the approved rubric file (then
+  the row's own), then writes the summary last. A payload newer than the file (rubric_version) is
+  retried: the API writes the file before it marks the rubric approved. Raises on failure, so Lambda
   retries once and then sends the event to the gradeant-grader-failures queue.
 
   SQS message whose body is that same payload (grading: sqs, "Start grading" sent through the
@@ -45,6 +52,17 @@ def _read_required(bucket, key, what):
     return s3io.read_json(bucket, key)
 
 
+def approved_rubric(bucket, layout):
+    """The approved rubric file, or None. approveRubric writes it under both bases; either will do."""
+    for has_solution in (True, False):
+        key = layout.rubric_json(has_solution)
+        if s3io.exists(bucket, key):
+            rubric = s3io.read_json(bucket, key)
+            if isinstance(rubric, dict) and rubric.get('source') == 'approved':
+                return rubric
+    return None
+
+
 def progressed_rows(student_id, assignment_id, qp_id):
     """Why this student's rows must not be rewritten from the parsed sheet, or '' when they may:
     graded (a summary exists), corrected by the student, or edited by a teacher."""
@@ -74,27 +92,31 @@ def grade_upload(bucket, key):
 
     has_solution = s3io.exists(bucket, layout.solution_pdf)
     qp = _read_required(bucket, layout.qp_schema_json(has_solution), 'Question-paper schema')
-    rubric_key = layout.rubric_json(has_solution)
-    rubric = s3io.read_json(bucket, rubric_key) if s3io.exists(bucket, rubric_key) else None
+    rubric = approved_rubric(bucket, layout)
+    with_answers = grading.rubric_has_answers(rubric)
     answers = s3io.read_json(bucket, key)
 
-    pairs = grading.extract_qa_pairs(qp, answers, rubric, include_std_answer=has_solution)
+    pairs = grading.extract_qa_pairs(qp, answers, rubric, include_std_answer=with_answers)
     if not pairs:
         raise PipelineInputError(f'No questions found for {key}')
-    answer_with = 'standard_answer' if has_solution else 'without_standard_answer'
+    answer_with = 'standard_answer' if with_answers else 'without_standard_answer'
     aid, qp_id = layout.assignment_id, layout.qp_id
 
-    if grade_on_upload():
+    if grade_on_upload() and rubric is not None:
         results = grading.grade_pairs(pairs, llm.get_client('grade'))
         rows = grading.detail_rows(results, aid, qp_id, student_id, graded=True)
         summary = grading.summary_row(rows, aid, qp_id, student_id, answer_with=answer_with)
     else:
+        # GRADE_ON_UPLOAD=false, or no approved rubric yet: the teacher's "Start grading" grades it.
         rows = grading.detail_rows(pairs, aid, qp_id, student_id, graded=False)
         summary = None
     outcome = grading.write_student(aid, qp_id, student_id, rows, summary)
     log('info', 'grader: answer sheet processed', assignment_id=aid, qp_id=qp_id, student_id=student_id,
-        graded=summary is not None, questions=len(rows), total_marks=summary and summary['total_marks'], **outcome)
-    return 'graded' if summary else 'stored ungraded'
+        graded=summary is not None, rubric_approved=rubric is not None, answer_with=answer_with,
+        questions=len(rows), total_marks=summary and summary['total_marks'], **outcome)
+    if summary:
+        return 'graded'
+    return 'stored ungraded' if not grade_on_upload() else 'stored ungraded (rubric not approved)'
 
 
 def _sqs(event, request_id):
@@ -139,6 +161,16 @@ def regrade(payload):
     if not rows:
         raise PipelineInputError(f'No answer rows for student {sid} on {aid}/{qp_id}')
 
+    approved = approved_rubric(paths.pipeline_bucket(), paths.Layout(paths.pipeline_root(), aid, qp_id))
+    wanted = payload.get('rubric_version')
+    if isinstance(wanted, (int, float)) and not isinstance(wanted, bool) and wanted > 0:
+        have = (approved or {}).get('rubric_version')
+        if not isinstance(have, (int, float)) or have < wanted:
+            # The API writes the file before marking the rubric approved, so this is a broken or lagging
+            # write: fail (retry / dead-letter) rather than grade without the teacher's model answers.
+            raise RuntimeError(f'Approved rubric file is older than the payload (v{have} < v{wanted})')
+    file_answers = {_qkey(*k): v for k, v in grading.rubric_index(approved).items()}
+
     pairs = []
     for row in rows:
         spec = rubric.get(_qkey(row.get('question_number'), row.get('subpart')), {})
@@ -150,8 +182,10 @@ def regrade(payload):
             'question_number': row.get('question_number'),
             'subpart': row.get('subpart'),
         }
-        if row.get('standard_answer'):
-            pair['standard_answer'] = row['standard_answer']
+        standard = (file_answers.get(_qkey(row.get('question_number'), row.get('subpart'))) or {}).get('standard_answer')
+        standard = standard or row.get('standard_answer')
+        if standard:
+            pair['standard_answer'] = standard
         pairs.append(pair)
 
     # Grade everything first: a failure raises before any write, so the rows stay 'corrected'.
@@ -171,7 +205,7 @@ def regrade(payload):
             fields.update({'confidence': round(similarity, 2), 'flag_reason': grading.CORRECTION_FLAG_REASON})
             remove = ('flag_resolved_at', 'flag_resolved_by', 'flag_resolution')
         grading_table.patch_row(row['evaluation_id'], fields, remove)  # DynamoDB UpdateItem or Supabase RPC
-    answer_with = next((r['answer_with'] for r in rows if r.get('answer_with')), 'without_standard_answer')
+    answer_with = 'standard_answer' if any(p.get('standard_answer') for p in pairs) else 'without_standard_answer'
     summary = grading.summary_row(results, aid, qp_id, sid, answer_with=answer_with,
                                   method=payload.get('method'), persona=persona)
     grading_table.replace_rows([summary])  # last: readers treat the summary as "graded"

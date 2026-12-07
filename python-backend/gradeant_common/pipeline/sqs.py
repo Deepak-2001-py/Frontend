@@ -57,17 +57,25 @@ def receive_count(record):
 
 
 QP_PARSE_TYPE = 'parse_qp'
+SOLUTION_PARSE_TYPE = 'parse_solution'
+PIPELINE_JOB_TYPES = (QP_PARSE_TYPE, SOLUTION_PARSE_TYPE)
 
 
-def qp_parse_job(record):
-    """{"type": "parse_qp", "assignment_id", "qp_id"} (the API's re-parse button), else None."""
+def pipeline_job(record):
+    """{"type": "parse_qp" | "parse_solution", "assignment_id", "qp_id"} (the API's re-read buttons), else None."""
     try:
         body = json.loads(record['body'])
     except (KeyError, TypeError, ValueError):
         return None
-    if isinstance(body, dict) and body.get('type') == QP_PARSE_TYPE and 'Records' not in body:
+    if isinstance(body, dict) and body.get('type') in PIPELINE_JOB_TYPES and 'Records' not in body:
         return body
     return None
+
+
+def qp_parse_job(record):
+    """A parse_qp job only (kept for callers and tests that predate parse_solution)."""
+    job = pipeline_job(record)
+    return job if job and job['type'] == QP_PARSE_TYPE else None
 
 
 def batch_response(failed_message_ids):

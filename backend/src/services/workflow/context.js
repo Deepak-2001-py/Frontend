@@ -173,6 +173,26 @@ export function qpState(item, hasQuestions = false) {
   return { qp_status: status, qp_parse_error: status === 'qp_parse_failed' ? error : null }
 }
 
+const latest = (...times) => Math.max(...times.map((t) => Date.parse(t || '')).filter(Number.isFinite))
+
+/**
+ * The answer key's status for the screens (SOLUTION_PARSE_PLAN.md §1.2): null (no key),
+ * solution_parsing, solution_parsed or solution_parse_failed. Like qpState, a read still running after
+ * QP_PARSE_STALE_MINUTES is reported as failed (timeout).
+ */
+export function solutionState(item) {
+  let status = item.solution_status ?? null
+  let error = item.solution_parse_error ?? null
+  if (status === 'solution_parsing') {
+    const since = latest(item.solution_parse_started_at, item.solution_parse_requested_at)
+    if (Number.isFinite(since) && Date.now() - since > config.qpParse.staleMinutes * 60_000) {
+      status = 'solution_parse_failed'
+      error = { code: 'timeout', message: 'Reading the answer key took too long. Please try again.' }
+    }
+  }
+  return { solution_status: status, solution_parse_error: status === 'solution_parse_failed' ? error : null }
+}
+
 export async function questions(assignment, byStudent) {
   const stored = storedQuestions(assignment)
   if (stored) return stored
@@ -205,11 +225,15 @@ export async function assignmentView(item, byStudent) {
   let submitted = 0
   for (const entry of rows.values()) if (entry.details.length || entry.summary !== null) submitted += 1
   // Large or internal fields stay out of list/detail payloads (questions come from getParsedQuestions).
-  const hidden = new Set(['rubric', 'teacher_id', 'questions', 'qp_source_etag', 'qp_parse_model'])
+  const hidden = new Set([
+    'rubric', 'teacher_id', 'questions', 'qp_source_etag', 'qp_parse_model',
+    'model_answers', 'solution_source_etag', 'solution_parse_model', 'solution_match',
+  ])
   const view = Object.fromEntries(Object.entries(item).filter(([k]) => !hidden.has(k)))
   return {
     ...view,
     ...state,
+    ...solutionState(item),
     question_count: qs.length || (item.question_count ?? null),
     total_marks: marksTotal(qs) || (item.total_marks ?? null),
     submitted,
