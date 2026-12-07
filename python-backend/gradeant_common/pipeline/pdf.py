@@ -33,3 +33,40 @@ def plain_text(data):
         return ''.join(doc[i].get_text() for i in range(len(doc)))
     finally:
         doc.close()
+
+
+def split_pages(data):
+    """Each page as its own one-page PDF (answer sheets are read page by page, so every page gets the
+    model's full output budget). [] when the PDF can't be read."""
+    import fitz
+    try:
+        doc = fitz.open(stream=data, filetype='pdf')
+    except Exception:  # noqa: BLE001 — a broken PDF; the caller decides
+        return []
+    try:
+        pages = []
+        for i in range(len(doc)):
+            one = fitz.open()
+            try:
+                one.insert_pdf(doc, from_page=i, to_page=i)
+                pages.append(one.tobytes(garbage=3, deflate=True))
+            finally:
+                one.close()
+        return pages
+    finally:
+        doc.close()
+
+
+def page_text(data, index):
+    """The text layer of one page ('' for scans, or when it can't be read)."""
+    import fitz
+    try:
+        doc = fitz.open(stream=data, filetype='pdf')
+    except Exception:  # noqa: BLE001
+        return ''
+    try:
+        return doc[index].get_text('text') if 0 <= index < len(doc) else ''
+    except Exception:  # noqa: BLE001
+        return ''
+    finally:
+        doc.close()

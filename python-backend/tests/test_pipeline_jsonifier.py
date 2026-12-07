@@ -175,10 +175,11 @@ def test_pdf_to_json_single_write(jsonifier, monkeypatch):
     assert writes == [LAYOUT.parsed_text(SID), LAYOUT.parsed_seg(SID), LAYOUT.parsed_json_text(SID), out]
     assert writes.count(out) == 1  # the original wrote it twice → two grader runs
     assert s3io.read_json(BUCKET, out) == FILLED
-    assert s3io.read_text(BUCKET, LAYOUT.parsed_text(SID)) == TRANSCRIPT
+    assert s3io.read_text(BUCKET, LAYOUT.parsed_text(SID)) == '--- Page 1 of 1 ---\n' + TRANSCRIPT
     seg_prompt = next(p for kind, p, _ in fake.calls if p.startswith('You are an expert examiner'))
     assert 'Define binding energy' in seg_prompt and seg_prompt.endswith(TRANSCRIPT)
-    assert [c[2] for c in fake.calls] == [5120, 8192, 8192]
+    # Large budgets (thinking tokens count against them): one page call, then sorting and JSON.
+    assert [c[2] for c in fake.calls] == [32768, 65536, 65536]
 
 
 def test_existing_json_skips(jsonifier):
@@ -250,14 +251,130 @@ def test_legacy_file_name_is_made_safe(jsonifier):
 
 def test_transcribe_fallbacks():
     data = make_pdf('1) Binding energy = energy to split a nucleus')
-    # The PDF route fails → PDF text cleaned by the model (method 1)
-    fake = FakeParseLLM(transcript=llm.LLMError('down'), improve='Cleaned transcript of the answer sheet, long enough to keep.')
-    assert jsonify.transcribe(data, fake) == 'Cleaned transcript of the answer sheet, long enough to keep.'
-    improve_prompt = next(p for kind, p, _ in fake.calls if kind == 'generate')
-    assert improve_prompt.startswith(jsonify.IMPROVE_PROMPT + '\n\nContent to process:\n--- Page 1 ---')
-    # Both model routes fail → raw PDF text
-    fake = FakeParseLLM(transcript='', improve=llm.LLMError('down'))
-    assert jsonify.transcribe(data, fake).startswith('--- Page 1 ---')
+    # The model fails on a page → that page's own text layer (complete for digital PDFs), never a rewrite
+    fake = FakeParseLLM(transcript=llm.LLMError('down'))
+    assert jsonify.transcribe(data, fake) == '--- Page 1 of 1 ---\n1) Binding energy = energy to split a nucleus'
+    assert [kind for kind, _, _ in fake.calls] == ['transcribe']
     # Nothing readable at all → input error (message fails)
     with pytest.raises(PipelineInputError):
         jsonify.transcribe(b'not a pdf', FakeParseLLM(transcript=''))
+
+
+# --- long sheets: every page is read, nothing partial is ever used ----------------
+
+def make_scan(pages):
+    """A PDF whose pages are pictures only (no text layer), like a phone scan."""
+    doc = fitz.open()
+    for _ in range(pages):
+        page = doc.new_page()
+        page.draw_rect(fitz.Rect(72, 72, 200, 120), color=(0, 0, 0), fill=(0.8, 0.8, 0.8))
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+class PageLLM(FakeParseLLM):
+    """Answers each one-page PDF with its own page number, so order and coverage can be checked."""
+
+    def __init__(self, per_page=None, **kw):
+        super().__init__(**kw)
+        self.per_page = per_page or {}
+        self.pages_seen = []
+
+    def transcribe_pdf(self, pdf_bytes, prompt, *, temperature, max_output_tokens):
+        doc = fitz.open(stream=pdf_bytes, filetype='pdf')
+        assert len(doc) == 1, 'every model call gets exactly one page'
+        doc.close()
+        index = len(self.pages_seen)
+        self.pages_seen.append(index)
+        self.calls.append(('transcribe', prompt, max_output_tokens))
+        outcome = self.per_page.get(index, f'Answer text written on page {index + 1}.')
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def test_seven_page_sheet_reads_all_seven_pages(monkeypatch):
+    monkeypatch.setenv('JSONIFIER_PAGE_WORKERS', '1')  # sequential, so the fake numbers pages in call order
+    fake = PageLLM()
+    out = jsonify.transcribe(make_scan(7), fake)
+    assert len(fake.pages_seen) == 7
+    for n in range(1, 8):
+        assert f'--- Page {n} of 7 ---\nAnswer text written on page {n}.' in out
+    assert out.index('Page 3 of 7') < out.index('Page 4 of 7')
+    assert all(budget == 32768 for _, _, budget in fake.calls)
+
+
+def test_a_cut_off_page_fails_the_sheet_and_nothing_is_written(jsonifier, monkeypatch):
+    monkeypatch.setenv('JSONIFIER_PAGE_WORKERS', '1')
+    key = _seed()
+    s3io.s3().put_object(Bucket=BUCKET, Key=key, Body=make_scan(5))
+    llm.set_client(PageLLM(per_page={3: llm.LLMTruncated('hit the limit')}))
+    assert jsonifier.lambda_handler(sqs_event(key), None) == {'batchItemFailures': [{'itemIdentifier': 'm1'}]}
+    assert LAYOUT.parsed_json(SID) not in _keys() and LAYOUT.parsed_text(SID) not in _keys()
+
+
+def test_an_unreadable_scanned_page_fails_the_sheet(monkeypatch):
+    monkeypatch.setenv('JSONIFIER_PAGE_WORKERS', '1')
+    with pytest.raises(llm.LLMError, match='Page 2 could not be read'):
+        jsonify.transcribe(make_scan(3), PageLLM(per_page={1: llm.LLMError('quota')}))
+
+
+def test_blank_pages_are_marked_not_dropped_and_an_all_blank_sheet_fails(monkeypatch):
+    monkeypatch.setenv('JSONIFIER_PAGE_WORKERS', '1')
+    out = jsonify.transcribe(make_scan(3), PageLLM(per_page={1: llm.LLMEmpty('nothing')}))
+    assert f'--- Page 2 of 3 ---\n{jsonify.BLANK_PAGE}' in out and 'page 3.' in out
+    with pytest.raises(PipelineInputError, match='No writing'):
+        jsonify.transcribe(make_scan(2), PageLLM(per_page={0: llm.LLMEmpty('x'), 1: llm.LLMEmpty('x')}))
+
+
+def test_logs_carry_counts_never_answer_text(jsonifier, monkeypatch, capsys):
+    monkeypatch.setenv('JSONIFIER_PAGE_WORKERS', '1')
+    key = _seed()
+    s3io.s3().put_object(Bucket=BUCKET, Key=key, Body=make_scan(2))
+    llm.set_client(PageLLM(per_page={0: 'SECRET-ANSWER-ALPHA', 1: 'SECRET-ANSWER-BETA'}))
+    assert jsonifier.lambda_handler(sqs_event(key), None) == {'batchItemFailures': []}
+    logs = capsys.readouterr().out
+    assert 'SECRET-ANSWER' not in logs and 'Binding energy' not in logs
+    assert '"pages": 2' in logs and '"answered": 1' in logs
+
+
+def test_completeness_names_empty_slots():
+    data = {'questions': [{'question_number': 1, 'reply': 'x'},
+                          {'question_number': 2, 'subparts': [{'subpart': 'a', 'reply': ' '}, {'subpart': 'b', 'reply': 'y'}]},
+                          {'question_number': 3, 'reply': ''}]}
+    assert jsonify.completeness(data) == {'slots': 4, 'answered': 2, 'empty': ['2a', '3']}
+
+
+class _Resp:
+    def __init__(self, text, finish, thoughts=0):
+        self.text = text
+        self.candidates = [types.SimpleNamespace(finish_reason=types.SimpleNamespace(name=finish))]
+        self.usage_metadata = types.SimpleNamespace(prompt_token_count=10, candidates_token_count=5, thoughts_token_count=thoughts)
+
+
+def _gemini(responses):
+    client = llm.GeminiClient('m', retries=3)
+    calls = []
+
+    def generate_content(**kw):
+        calls.append(kw)
+        return responses[min(len(calls), len(responses)) - 1]
+    client._client = types.SimpleNamespace(models=types.SimpleNamespace(generate_content=generate_content))
+    return client, calls
+
+
+def test_gemini_refuses_a_reply_that_hit_the_token_limit(monkeypatch):
+    pytest.importorskip('google.genai')
+    monkeypatch.setattr(llm.time, 'sleep', lambda s: None)
+    client, calls = _gemini([_Resp('only the first page…', 'MAX_TOKENS', thoughts=4900)])
+    with pytest.raises(llm.LLMTruncated):
+        client.generate('x', temperature=0.1, max_output_tokens=5120)
+    assert len(calls) == 1  # same budget would cut again: no retry
+    assert llm.last_usage()['thinking_tokens'] == 4900 and llm.last_usage()['finish'] == 'MAX_TOKENS'
+    client, _ = _gemini([_Resp('fine', 'STOP')])
+    assert client.generate('x', temperature=0.1, max_output_tokens=100) == 'fine'
+    client, calls = _gemini([_Resp('', 'STOP')])
+    with pytest.raises(llm.LLMEmpty):
+        client.generate('x', temperature=0.1)
+    assert len(calls) == 3

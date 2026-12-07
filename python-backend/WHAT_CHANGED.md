@@ -285,3 +285,18 @@ This Python API:
 The aws target in `config/app.yaml` keeps `invites: true, classCodes: false`, so nothing changes for
 an all-AWS deployment.
 
+## 12. Update: answer sheets are read page by page, never half-read (2026-12-08)
+
+Long answer sheets lost pages: the whole PDF was transcribed in one model call capped at 5,120 output
+tokens (the original Lambda's value), Gemini's thinking tokens count against that cap, and the cut-off
+reply was used. `pipeline/jsonify.py` now reads each page on its own call (`PAGE_TRANSCRIBE_CONFIG`,
+32,768 tokens, `JSONIFIER_PAGE_WORKERS` at a time, default 4) and gives the sorting and JSON steps
+65,536 (`LONG_STRUCTURE_CONFIG`). `pipeline/llm.py` checks the stop reason of every reply: `MAX_TOKENS`
+→ `LLMTruncated` (no retry, the message fails), safety / recitation stops → `LLMBlocked`, an empty reply
+on every attempt → `LLMEmpty`; `last_usage()` gives the token counts (never text). A page the model
+can't read falls back to that page's own text layer, else the sheet fails; a blank page is marked
+`[This page has no writing.]`; a sheet with no writing at all fails. The old model "clean-up" fallback
+(`IMPROVE_PROMPT`) is no longer used: it could rewrite a student's words. Logs carry counts only
+(`jsonifier: transcribed`, `answers sorted by question`, `answers found` with the empty question labels).
+Tests: `tests/test_pipeline_jsonifier.py` (7 new). Deploy: `deploy/AWS_CONSOLE_PIPELINE.md` Part G.
+

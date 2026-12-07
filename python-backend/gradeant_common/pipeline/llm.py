@@ -32,6 +32,44 @@ class LLMError(Exception):
     """The model could not produce an answer (after retries), or isn't configured."""
 
 
+class LLMTruncated(LLMError):
+    """The reply hit max_output_tokens (thinking tokens count too): the text is incomplete. Never used."""
+
+
+class LLMEmpty(LLMError):
+    """The model finished normally but wrote nothing (e.g. a blank page), on every attempt."""
+
+
+class LLMBlocked(LLMError):
+    """The model stopped for a non-retryable reason (safety, recitation, ...): the text can't be trusted."""
+
+
+_usage = threading.local()
+
+
+def last_usage():
+    """Token counts and stop reason of this thread's last model call (counts only, never text)."""
+    return dict(getattr(_usage, 'value', None) or {})
+
+
+def _finish_name(response):
+    candidates = getattr(response, 'candidates', None) or []
+    reason = getattr(candidates[0], 'finish_reason', None) if candidates else None
+    if reason is None:
+        return None
+    return str(getattr(reason, 'name', reason)).rsplit('.', 1)[-1].upper()
+
+
+def _record_usage(response, finish):
+    meta = getattr(response, 'usage_metadata', None)
+    _usage.value = {
+        'finish': finish,
+        'prompt_tokens': getattr(meta, 'prompt_token_count', None),
+        'output_tokens': getattr(meta, 'candidates_token_count', None),
+        'thinking_tokens': getattr(meta, 'thoughts_token_count', None),
+    }
+
+
 class LLMClient(Protocol):
     def generate(self, prompt: str, *, temperature: float, max_output_tokens: Optional[int] = None) -> str: ...
 
@@ -78,13 +116,24 @@ class GeminiClient:
         client = self._sdk()
         config = types.GenerateContentConfig(temperature=temperature, max_output_tokens=max_output_tokens, **extra)
         last = None
+        _usage.value = None
         for attempt in range(self.retries):
             try:
                 response = client.models.generate_content(model=self.model, contents=contents, config=config)
+                finish = _finish_name(response)
+                _record_usage(response, finish)
+                # A cut-off reply looks like a normal one: never hand it on. Same budget → same cut, so no retry.
+                if finish == 'MAX_TOKENS':
+                    raise LLMTruncated(f'The reply hit the {max_output_tokens}-token limit (thinking included): '
+                                       f'{last_usage()}')
+                if finish in ('SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'LANGUAGE'):
+                    raise LLMBlocked(f'The model stopped early ({finish}).')
                 text = getattr(response, 'text', None)
                 if not text or not text.strip():
-                    raise LLMError('Empty response from the model')
+                    raise LLMEmpty('Empty response from the model')
                 return text
+            except (LLMTruncated, LLMBlocked):
+                raise
             except LLMError as exc:
                 last = exc
                 delay = 2
@@ -95,6 +144,8 @@ class GeminiClient:
                 delay = retry_delay_from(str(exc)) or min(60, 2 * 2 ** attempt)
             if attempt < self.retries - 1:
                 time.sleep(delay)
+        if isinstance(last, LLMEmpty):
+            raise LLMEmpty(f'Empty response from the model on all {self.retries} attempts') from last
         raise LLMError(f'Gemini failed after {self.retries} attempts: {last}') from last
 
     def generate(self, prompt, *, temperature, max_output_tokens=None):

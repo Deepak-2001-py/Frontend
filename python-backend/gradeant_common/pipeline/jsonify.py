@@ -10,8 +10,11 @@ Port of lambda_python_files/excute_jsonifier.py (transcription) and jsonifier.py
 """
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
-from . import PipelineInputError, pdf, s3io
+from ..config import env_int
+from ..http import log as _log
+from . import PipelineInputError, llm, pdf, s3io
 from .llm import LLMError
 
 log = logging.getLogger(__name__)
@@ -39,6 +42,14 @@ IMPROVE_PROMPT = (
 # jsonifier.py default_config
 STRUCTURE_CONFIG = {'max_output_tokens': 8192, 'temperature': 0.6}
 JSON_ATTEMPTS = 3
+
+# The limits actually used (2026-12-08). The originals above (kept for the parity test) cut long sheets
+# short: gemini-3.5-flash spends part of max_output_tokens on thinking, so a 5,120-token budget for a
+# whole 5-7 page sheet returned about one page, silently. Now every page is read on its own call, every
+# call gets a large budget, and a reply that still hits the limit fails the sheet instead of being used.
+PAGE_TRANSCRIBE_CONFIG = {'max_output_tokens': 32768, 'temperature': 0.6}
+LONG_STRUCTURE_CONFIG = {'max_output_tokens': 65536, 'temperature': 0.6}
+BLANK_PAGE = '[This page has no writing.]'
 
 
 def segregation_prompt(qp_text):
@@ -83,43 +94,95 @@ def output_to_json(response):
         return None, f'JSONDecodeError: {exc}. Raw response length: {len(response)}'
 
 
-def transcribe(pdf_bytes, client):
-    """excute_jsonifier.process_pdf_combined (method 2 first): the PDF to the model; if that gives
-    < 50 characters, PDF text cleaned by the model; if still < 10, the raw PDF text."""
-    result = ''
+def _usage():
+    return llm.last_usage()
+
+
+def transcribe_page(index, page_bytes, whole_pdf, client):
+    """One page → (text, how). how: 'model' | 'text_layer' | 'blank'. Raises when the page can't be read
+    completely (a cut-off reply, a blocked reply, or a model failure with no text layer to fall back on):
+    a missing page must fail the sheet, never be skipped quietly."""
     try:
-        result = client.transcribe_pdf(pdf_bytes, TRANSCRIBE_PROMPT, **TRANSCRIBE_CONFIG)
+        text = client.transcribe_pdf(page_bytes, TRANSCRIBE_PROMPT, **PAGE_TRANSCRIBE_CONFIG)
+        if text and text.strip():
+            return text.strip(), 'model'
+        failure = llm.LLMEmpty('empty transcript')
+    except (llm.LLMTruncated, llm.LLMBlocked):
+        raise
     except LLMError as exc:
-        log.warning('transcription from the PDF failed: %s', exc)
-    if not result or len(result.strip()) < 50:
-        raw = pdf.text_with_pages(pdf_bytes)
-        result = ''
-        if raw.strip():
-            try:
-                result = client.generate(f'{IMPROVE_PROMPT}\n\nContent to process:\n{raw}', **TRANSCRIBE_CONFIG)
-            except LLMError as exc:
-                log.warning('cleaning the PDF text failed: %s', exc)
-                result = raw
-    if not result or len(result.strip()) < 10:
-        result = pdf.text_with_pages(pdf_bytes)
-    if not result:
-        raise PipelineInputError('No text could be read from the answer sheet')
-    return result
+        failure = exc
+    # The model gave nothing usable: a digital PDF still has its text layer, which is complete.
+    layer = pdf.page_text(whole_pdf, index).strip()
+    if layer:
+        return layer, 'text_layer'
+    if isinstance(failure, llm.LLMEmpty):
+        return BLANK_PAGE, 'blank'
+    raise LLMError(f'Page {index + 1} could not be read: {failure}')
+
+
+def transcribe(pdf_bytes, client):
+    """Answer sheet → one transcript with a '--- Page n ---' header per page, every page read on its own
+    model call (in parallel). Logs counts only (pages, characters, tokens) — never the text."""
+    pages = pdf.split_pages(pdf_bytes)
+    if not pages:
+        raise PipelineInputError('The answer sheet PDF could not be opened')
+    workers = max(1, min(len(pages), env_int('JSONIFIER_PAGE_WORKERS', 4)))
+
+    def one(i):
+        text, how = transcribe_page(i, pages[i], pdf_bytes, client)
+        return text, how, _usage()
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(one, range(len(pages))))
+
+    stats = [{'page': i + 1, 'chars': len(t), 'source': how, **{k: u.get(k) for k in ('output_tokens', 'thinking_tokens')}}
+             for i, (t, how, u) in enumerate(results)]
+    blank = [s['page'] for s in stats if s['source'] == 'blank']
+    _log('info', 'jsonifier: transcribed', pages=len(pages), chars=sum(s['chars'] for s in stats),
+         blank_pages=blank, per_page=stats)
+    if len(blank) == len(pages):
+        raise PipelineInputError('No writing was found on any page of the answer sheet')
+    return '\n\n'.join(f'--- Page {i + 1} of {len(pages)} ---\n{t}' for i, (t, _, _) in enumerate(results))
 
 
 def segregate(transcript, qp_text, client):
-    return client.generate(segregation_prompt(qp_text) + transcript, **STRUCTURE_CONFIG)
+    reply = client.generate(segregation_prompt(qp_text) + transcript, **LONG_STRUCTURE_CONFIG)
+    _log('info', 'jsonifier: answers sorted by question', chars_in=len(transcript), chars_out=len(reply), **_usage())
+    return reply
 
 
 def to_json(segregated, schema_text, client, attempts=JSON_ATTEMPTS):
     """Up to `attempts` model calls until the reply holds a JSON object → (data, last reply)."""
     error, response = 'No attempt made', ''
     for _ in range(attempts):
-        response = client.generate(schema_prompt(schema_text) + segregated, **STRUCTURE_CONFIG)
+        response = client.generate(schema_prompt(schema_text) + segregated, **LONG_STRUCTURE_CONFIG)
         data, error = output_to_json(response)
         if error is None:
             return data, response
     raise PipelineInputError(f'Failed to generate valid JSON after {attempts} attempts: {error}')
+
+
+def _leaves(questions):
+    """(label, reply) for every answer slot of the filled schema (qp_schema.answer_schema's shape:
+    {question_number, reply} or {question_number, subparts: [{subpart, reply}]})."""
+    for q in questions if isinstance(questions, list) else []:
+        if not isinstance(q, dict):
+            continue
+        number = str(q.get('question_number', '?'))
+        subs = q.get('subparts')
+        if isinstance(subs, list) and subs:
+            for s in subs:
+                if isinstance(s, dict):
+                    yield number + str(s.get('subpart') or ''), s.get('reply')
+        else:
+            yield number, q.get('reply')
+
+
+def completeness(data):
+    """{'slots', 'answered', 'empty': [labels]} for the filled schema — numbers and labels only."""
+    leaves = list(_leaves((data or {}).get('questions')))
+    empty = [label for label, reply in leaves if not (isinstance(reply, str) and reply.strip())]
+    return {'slots': len(leaves), 'answered': len(leaves) - len(empty), 'empty': empty}
 
 
 def process(bucket, layout, stem, pdf_bytes, client):
@@ -138,6 +201,9 @@ def process(bucket, layout, stem, pdf_bytes, client):
     s3io.write_text(bucket, layout.parsed_seg(stem), segregated)
 
     data, reply = to_json(segregated, schema_text, client)
+    report = completeness(data)
+    _log('warning' if report['empty'] else 'info', 'jsonifier: answers found', assignment_id=layout.assignment_id,
+         qp_id=layout.qp_id, student_id=stem, **report)
     s3io.write_text(bucket, layout.parsed_json_text(stem), reply)
     s3io.write_text(bucket, layout.parsed_json(stem), json.dumps(data, indent=2, ensure_ascii=False), 'application/json')
     return layout.parsed_json(stem)

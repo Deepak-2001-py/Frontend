@@ -727,6 +727,58 @@ be deleted (decision O10).
 
 ---
 
+## Part G: long answer sheets are read in full (2026-12-08)
+
+**Why:** a 5-7 page answer sheet came back with about one page of text (PDF 889 KB → transcript
+2.4 KB → 2 answers). The whole PDF went to the model in one call with a 5,120-token output limit,
+and `gemini-3.5-flash` spends part of that limit on thinking; the cut-off reply was used as if it were
+complete. Questions that were never transcribed can't get marks.
+
+**Now (code in the shared layer only):** every page is read on its own model call (4 at a time) with a
+32,768-token limit; sorting into questions and the JSON step get 65,536. A reply that still hits the
+limit, or a page the model can't read (and that has no text layer), **fails the sheet** instead of
+being stored half-read. Blank pages are marked, not dropped. The log shows counts only: pages,
+characters and tokens per page, and which question slots came back empty (`jsonifier: answers found`).
+No answer text is ever logged. The grader and the question-paper / answer-key readers share the same
+guard: a cut-off model reply is never used.
+
+### G1. Make a failed sheet retry, then land somewhere visible (do this first)
+1. **SQS → Create queue** → Standard → name `ParserJsonfier-dlq` → Create.
+2. **SQS → `ParserJsonfier` → Edit**: **Visibility timeout 5400 s**; **Dead-letter queue: Enabled** →
+   `ParserJsonfier-dlq`, **Maximum receives 3** → Save.
+3. **Lambda → `Grader_jsonifier` → Configuration → Triggers** → the `ParserJsonfier` trigger → **Edit** →
+   tick **Report batch item failures** → Save. (Without it a failed sheet is deleted, never retried.)
+   Keep **Batch size 1**.
+
+### G2. New shared-code layer version
+**Lambda → Layers → `grader-python-common` → Create version** → upload
+`python-backend/dist/layer-gradeant-python-common.zip`, arm64, Python 3.13. Then **both**
+`Grader_jsonifier` and `Grader_hybrid` → **Layers → Edit** → `grader-python-common` the new version → Save.
+No function zip, environment or database change.
+
+### G3. Check
+- `Grader_jsonifier` → **Test** `{"Records": []}` → `{"batchItemFailures": []}`.
+- Upload a multi-page answer sheet, then in `/aws/lambda/Grader_jsonifier` look for
+  `jsonifier: transcribed` with `"pages": N` equal to the PDF's pages and a non-zero `chars` for each
+  written page, then `jsonifier: answers found` (`answered` / `slots`, `empty` lists the question
+  labels with no answer).
+- A `message failed` with `hit the ... token limit` means a single page was too long even for 32,768
+  tokens (very unlikely): tell the developer; nothing half-read was stored.
+
+### G4. Sheets read before this fix
+Their stored answers may be incomplete. To read one again: delete its
+`Parsed_pdfs/JSON/<student>.json` (the reader skips sheets that already have one), then send its
+`original_pdf/<student>.pdf` key to `ParserJsonfier` (S3 → the PDF → copy it onto itself, or the
+`J` test events in `LAMBDA_TEST_EVENTS.md`). The grader then stores the new answers; check the student's
+correction page before grading.
+**But:** the grader never rewrites a student's rows once they were corrected by the student, edited by a
+teacher or graded (log `grader: skipped (answers already corrected)`). For such a sheet the old rows
+must be cleared first, which also drops the student's saved corrections: a deliberate, per-student
+decision — ask the developer for the exact SQL, and tell the student to review again.
+
+### G5. Rollback
+`Grader_jsonifier` and `Grader_hybrid` → **Layers → Edit** → `grader-python-common` version 3.
+
 ## Part D: monitoring (recommended, free tier)
 
 1. **SNS → Topics → Create topic** (Standard) `gradeant-alerts` → **Create subscription** →
