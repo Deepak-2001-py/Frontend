@@ -501,6 +501,7 @@ def invite_users(payload, claims):
             _require_student_invites(person.get("role"))
 
     invited_count = 0
+    links = []
     for person in invitees:
         email = (person.get("email") or "").strip()
         if not email:
@@ -520,23 +521,88 @@ def invite_users(payload, claims):
         })
 
         token = secrets.token_urlsafe(24)
+        expires_at = time.time() + INVITE_TOKEN_TTL_SECONDS
         _table(INVITES_TABLE).put_item(Item={
             "token": token,
             "user_id": user_id,
             "full_name": name,
             "role": role,
             "class_name": class_name,
-            "expires_at": Decimal(str(time.time() + INVITE_TOKEN_TTL_SECONDS)),
+            "expires_at": Decimal(str(expires_at)),
             "consumed": False,
         })
 
-        # The React app's first-login page (web/src/App.tsx route "/first-login").
-        invite_link = f"{config.app_base_url()}{_first_login_path()}?token={token}"
-        _send_invite_email(email, name, invite_link)
+        if _links_on():
+            # features.inviteLinks: no email; the admin copies the link and sends it themselves.
+            links.append({"userId": user_id, "email": email, "name": name, "role": role,
+                          "link": _invite_link(token), "expiresAt": int(expires_at)})
+        else:
+            _send_invite_email(email, name, _invite_link(token))
         invited_count += 1
 
     _write_audit_log(claims["sub"], f"Invited {invited_count} user(s)", ", ".join(p.get("email", "") for p in invitees))
-    return {"invited": invited_count}
+    if _links_on():
+        return {"invited": invited_count, "delivery": "link", "links": links}
+    return {"invited": invited_count, "delivery": "email"}
+
+
+def _invite_link(token):
+    """The React app's first-login page (app.yaml pages.firstLogin), where an invite link lands."""
+    return f"{config.app_base_url()}{_first_login_path()}?token={token}"
+
+
+def _links_on():
+    """app.yaml features.inviteLinks: True → no email, the admin copies the link; False → emailed (SES)."""
+    return config.is_enabled("inviteLinks")
+
+
+def list_invites(payload, claims):
+    """Every invite not used yet, newest first. The link only while features.inviteLinks is on."""
+    now = time.time()
+    rows = []
+    for invite in dynamo.scan_all(_table(INVITES_TABLE)):
+        if invite.get("consumed"):
+            continue
+        account = _table(ADMIN_USERS_TABLE).get_item(Key={"user_id": invite["user_id"]}).get("Item") or {}
+        expires_at = int(float(invite.get("expires_at", 0)))
+        expired = expires_at < now
+        row = {
+            "userId": invite["user_id"],
+            "name": invite.get("full_name", ""),
+            "email": account.get("email", ""),
+            "role": invite.get("role", "student"),
+            "className": invite.get("class_name", ""),
+            "expiresAt": expires_at,
+            "expired": expired,
+        }
+        if _links_on() and not expired:
+            row["link"] = _invite_link(invite["token"])
+        rows.append(row)
+    rows.sort(key=lambda r: (-r["expiresAt"], r["email"]))
+    return {"invites": rows, "total": len(rows), "delivery": "link" if _links_on() else "email"}
+
+
+def cancel_invite(payload, claims):
+    """Makes a person's unused invite links stop working; removes them from the user list if never activated."""
+    user_id = str(payload.get("userId") or "").strip()
+    if not user_id:
+        raise ValidationError("userId is required.")
+    table = _table(INVITES_TABLE)
+    open_invites = [i for i in dynamo.scan_all(table) if i.get("user_id") == user_id and not i.get("consumed")]
+    if not open_invites:
+        raise NotFoundError("No unused invite for this person.")
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    for invite in open_invites:
+        table.update_item(Key={"token": invite["token"]},
+                          UpdateExpression="SET #c = :t, cancelled_at = :at",
+                          ExpressionAttributeNames={"#c": "consumed"},
+                          ExpressionAttributeValues={":t": True, ":at": now})
+    users = _table(ADMIN_USERS_TABLE)
+    account = users.get_item(Key={"user_id": user_id}).get("Item") or {}
+    if account.get("status") == "invited":
+        users.delete_item(Key={"user_id": user_id})
+    _write_audit_log(claims["sub"], "Cancelled invite", account.get("email") or user_id)
+    return {"cancelled": len(open_invites)}
 
 
 def get_invite_details(payload, claims):
@@ -548,6 +614,8 @@ def get_invite_details(payload, claims):
     invite = _table(INVITES_TABLE).get_item(Key={"token": token}).get("Item")
     if not invite:
         raise NotFoundError("This invite link is invalid or has already been used.")
+    if invite and invite.get("cancelled_at"):
+        raise ValidationError("This invite was cancelled. Ask your admin for a new one.")
     if invite.get("consumed"):
         raise ValidationError("This invite has already been used.")
     if float(invite.get("expires_at", 0)) < time.time():
@@ -570,6 +638,8 @@ def complete_first_login(payload, claims):
 
     invites_table = _table(INVITES_TABLE)
     invite = invites_table.get_item(Key={"token": token}).get("Item")
+    if invite and invite.get("cancelled_at"):
+        raise ValidationError("This invite was cancelled. Ask your admin for a new one.")
     if not invite or invite.get("consumed"):
         raise ValidationError("This invite link is invalid or has already been used.")
     if float(invite.get("expires_at", 0)) < time.time():
@@ -1006,6 +1076,8 @@ OPERATIONS = {
     "deleteUser": (delete_user, True),
 
     "inviteUsers": (invite_users, True),
+    "listInvites": (list_invites, True),
+    "cancelInvite": (cancel_invite, True),
     "getInviteDetails": (get_invite_details, False),
     "completeFirstLogin": (complete_first_login, False),
 

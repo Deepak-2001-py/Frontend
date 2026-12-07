@@ -108,29 +108,35 @@ describe('config/app.yaml deployment switch', () => {
 })
 
 describe('config/app.yaml feature switches (backend/CLASS_CODE_PLAN.md §1.6)', () => {
-  test('shipped: hybrid has class codes on and student invites off; aws keeps invites', () => {
+  test('shipped: hybrid has class codes and invite links on, student invites off; aws keeps emailed invites', () => {
     const doc = shipped()
-    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false })
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false })
     doc.deployment = 'hybrid'
     for (const mode of ['development', 'test', 'production']) {
       // Features follow the selected target in EVERY mode (unlike providers), so dev, tests and the web agree.
-      assert.deepEqual(validateAppConfig(doc, mode).features, { invites: false, classCodes: true }, mode)
+      assert.deepEqual(validateAppConfig(doc, mode).features, { invites: false, classCodes: true, inviteLinks: true }, mode)
     }
   })
 
   test('a target without features keeps today\'s behaviour', () => {
     const doc = shipped()
     delete doc.deployments.aws.features
-    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false })
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false })
     delete doc.deployments
     delete doc.deployment
-    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false })
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false })
   })
 
   test('mistakes in the switches stop startup, in any target', () => {
     fails((d) => (d.deployments.hybrid.features.classcodes = true), /features\.classcodes: unknown feature/)
     fails((d) => (d.deployments.hybrid.features.invites = 'no'), /features\.invites must be true or false/)
     fails((d) => (d.deployments.aws.features = ['invites']), /deployments\.aws\.features must be a mapping/)
+    fails((d) => (d.deployments.hybrid.features.inviteLinks = 'yes'), /features\.inviteLinks must be true or false/)
+  })
+
+  test('the pending-invite operations are admin-only', () => {
+    fails((d) => (d.permissions.admin.listInvites = ['teacher']), /listInvites: teacher can't be given this/)
+    fails((d) => delete d.permissions.admin.cancelInvite, /cancelInvite is missing/)
   })
 
   test('both off while students can sign themselves up gets a warning', () => {

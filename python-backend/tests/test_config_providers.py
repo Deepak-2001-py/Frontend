@@ -124,7 +124,7 @@ def test_features_follow_the_selected_target_and_are_validated(use_doc):
     doc = copy.deepcopy(shipped())
     doc['deployment'] = 'hybrid'
     use_doc(doc)
-    assert config.features() == {'invites': False, 'classCodes': True}
+    assert config.features() == {'invites': False, 'classCodes': True, 'inviteLinks': True}
     assert config.is_enabled('classCodes') and not config.is_enabled('invites')
     doc = copy.deepcopy(shipped())
     doc['deployment'] = 'aws'

@@ -132,6 +132,11 @@ function requireStudentInvites(role) {
   if ((role || 'student') === 'student' && !isEnabled('invites')) throw forbidden(STUDENT_INVITES_OFF)
 }
 
+// The web app's first-login page (config/app.yaml pages.firstLogin), where an invite link lands.
+const inviteLink = (token) => `${config.mail.appBaseUrl}${config.app.pages.firstLogin}?token=${token}`
+// app.yaml features.inviteLinks: true → no email, the admin copies the link; false → emailed (SES).
+const linksOn = () => isEnabled('inviteLinks')
+
 async function inviteUsers(p, claims) {
   const invitees = Array.isArray(p.invitees) ? p.invitees : []
   if (!invitees.length) throw badRequest('At least one invitee is required.')
@@ -142,6 +147,7 @@ async function inviteUsers(p, claims) {
     if (str(person?.email).trim()) requireStudentInvites(role)
   }
   let invited = 0
+  const links = []
   for (const person of invitees) {
     const email = str(person?.email).trim()
     if (!email) continue
@@ -151,21 +157,67 @@ async function inviteUsers(p, claims) {
     const userId = randomUUID()
     await adminUsers.put({ user_id: userId, name, email, role, school: className, status: 'invited' })
     const token = randomBytes(24).toString('base64url')
+    const expiresAt = Date.now() / 1000 + config.auth.inviteTokenTtlSeconds
     await invites.put({
       token,
       user_id: userId,
       full_name: name,
       role,
       class_name: className,
-      expires_at: Date.now() / 1000 + config.auth.inviteTokenTtlSeconds,
+      expires_at: expiresAt,
       consumed: false,
     })
-    // The web app's first-login page (config/app.yaml pages.firstLogin).
-    await sendInviteEmail(email, name, `${config.mail.appBaseUrl}${config.app.pages.firstLogin}?token=${token}`)
+    if (linksOn()) {
+      // features.inviteLinks: no email; the admin copies the link and sends it themselves.
+      links.push({ userId, email, name, role, link: inviteLink(token), expiresAt: Math.floor(expiresAt) })
+    } else {
+      await sendInviteEmail(email, name, inviteLink(token))
+    }
     invited += 1
   }
   await writeAuditLog(claims.sub, `Invited ${invited} user(s)`, invitees.map((x) => str(x?.email)).join(', '))
-  return { invited }
+  return linksOn() ? { invited, delivery: 'link', links } : { invited, delivery: 'email' }
+}
+
+// ---- Pending invites (copy a link again, cancel) ------------------------------------------
+
+/** Every invite not used yet, newest first. The link only while features.inviteLinks is on. */
+async function listInvites() {
+  const now = Date.now() / 1000
+  const pending = (await invites.scanAll()).filter((i) => !truthy(i.consumed))
+  const rows = []
+  for (const i of pending) {
+    const account = await adminUsers.get({ user_id: String(i.user_id) })
+    const expiresAt = Math.floor(Number(i.expires_at ?? 0))
+    const expired = expiresAt < now
+    rows.push({
+      userId: i.user_id,
+      name: i.full_name ?? '',
+      email: account?.email ?? '',
+      role: i.role ?? 'student',
+      className: i.class_name ?? '',
+      expiresAt,
+      expired,
+      ...(linksOn() && !expired ? { link: inviteLink(i.token) } : {}),
+    })
+  }
+  const invitesOut = sortBy(rows, (r) => [-r.expiresAt, r.email])
+  return { invites: invitesOut, total: invitesOut.length, delivery: linksOn() ? 'link' : 'email' }
+}
+
+/** Makes a person's unused invite links stop working; removes them from the user list if never activated. */
+async function cancelInvite(p, claims) {
+  const userId = str(p.userId).trim()
+  if (!userId) throw badRequest('userId is required.')
+  const open = (await invites.scanAll()).filter((i) => i.user_id === userId && !truthy(i.consumed))
+  if (!open.length) throw notFound('No unused invite for this person.')
+  for (const i of open) {
+    await invites.update({ Key: { token: i.token }, ...setFields({ consumed: true, cancelled_at: isoNaive() }) })
+  }
+  const account = await adminUsers.get({ user_id: userId })
+  if (account?.status === 'invited') await adminUsers.delete({ user_id: userId })
+  await writeAuditLog(claims.sub, 'Cancelled invite', account?.email || userId)
+  return { cancelled: open.length }
 }
 
 async function loadInvite(token) {
@@ -176,6 +228,7 @@ async function loadInvite(token) {
 async function getInviteDetails(p) {
   const invite = await loadInvite(p.token)
   if (!invite) throw notFound('This invite link is invalid or has already been used.')
+  if (invite?.cancelled_at) throw badRequest('This invite was cancelled. Ask your admin for a new one.')
   if (invite.consumed) throw badRequest('This invite has already been used.')
   if (Number(invite.expires_at ?? 0) < Date.now() / 1000) throw badRequest('This invite link has expired — ask your admin to resend it.')
   requireStudentInvites(invite.role)
@@ -188,6 +241,7 @@ async function completeFirstLogin(p) {
     throw badRequest('token and a password of at least 8 characters are required.')
   }
   const invite = await invites.get({ token: String(token) })
+  if (invite?.cancelled_at) throw badRequest('This invite was cancelled. Ask your admin for a new one.')
   if (!invite || invite.consumed) throw badRequest('This invite link is invalid or has already been used.')
   if (Number(invite.expires_at ?? 0) < Date.now() / 1000) throw badRequest('This invite link has expired — ask your admin to resend it.')
   requireStudentInvites(invite.role)
@@ -481,6 +535,8 @@ const OPERATIONS = {
   updateUserStatus: [updateUserStatus, true],
   deleteUser: [deleteUser, true],
   inviteUsers: [inviteUsers, true],
+  listInvites: [listInvites, true],
+  cancelInvite: [cancelInvite, true],
   getInviteDetails: [getInviteDetails, false],
   completeFirstLogin: [completeFirstLogin, false],
   listResetRequests: [listResetRequests, true],

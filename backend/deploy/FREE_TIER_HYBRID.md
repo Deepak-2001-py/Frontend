@@ -139,6 +139,40 @@ they joined (the same data an invite writes); the codes stay in `gradeant.classe
 warns at startup that self-signed-up students have no way into a class). Invite emails need SES
 working (§3b).
 
+## 7c. Invite links instead of invite emails (MVP), and the first admin
+
+**Now (hybrid):** `features.inviteLinks: true`. Email isn't set up, so an invite sends **no email**:
+1. An admin opens **Admin → Users → + Add User**, adds the person's email and name, picks the role
+   (Teacher or Admin) and clicks **Create invite links**.
+2. The wizard shows each person's setup link with **Copy link**. Send it yourself (chat, WhatsApp, …).
+   A link works **once** and expires after **7 days**.
+3. The person opens it, chooses a password, and lands on their dashboard. From then on they log in at
+   `/login` with their role selected.
+4. **Pending invites** (top of Admin → Users) lists invites not used yet: **Copy link** again, or
+   **Cancel** (the link stops working; a never-activated person is removed from the list). Every
+   invite and cancel is in the Audit log.
+
+Only admins can create, see or cancel invites; the link is the only secret, so send it only to that person.
+Teacher accounts stay invite-only (no self sign-up), and students still join with class codes (§7b).
+
+**Later (email works):** set `features.inviteLinks: false` under `deployments.hybrid` in
+`config/app.yaml` and push. Invites are emailed again and links are no longer shown; pending invites
+keep working either way. (The `aws` target is already `false`.)
+
+**The first admin / a forgotten password (no email needed):** run on your own machine, from `backend/`:
+
+```bash
+SUPABASE_DB_URL='postgresql://...' node scripts/create-account.mjs              # asks everything
+SUPABASE_DB_URL='postgresql://...' node scripts/create-account.mjs --dry-run    # check, change nothing
+```
+
+`SUPABASE_DB_URL` is Supabase → Connect → **Session pooler** URI with the database password (the same
+one `sql:apply` uses; keep it out of files and chats). The script asks for the email; a new email gets a
+**teacher or admin** account (role and name asked), an existing teacher/admin gets a **new password**.
+The password is typed hidden, twice, and only its hash is stored. It never changes a role, never
+touches students or suspended accounts, and writes an Audit-log line. Logic and tests:
+`scripts/lib/account.mjs`, `test/createAccount.test.js`.
+
 ## 8. Keep it awake, and keep an eye on it (plan O6)
 - **Render Free** sleeps after 15 idle minutes and takes about a minute to wake. **Supabase Free** pauses after a week without activity.
 - **Keep-alive:** a free external uptime monitor (for example UptimeRobot or cron-job.org) calling `GET /health/ready` every 14 minutes keeps both awake and records uptime. That's about 3,100 requests a month, the minimum that works.

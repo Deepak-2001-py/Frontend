@@ -211,6 +211,9 @@ permissions:
     getProfile: [admin]
     updateProfile: [admin]
     changeOwnPassword: [admin]
+    # Pending invites (copy a link again / cancel). Links are shown only while features.inviteLinks is on.
+    listInvites: [admin]
+    cancelInvite: [admin]
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +238,10 @@ deployment: hybrid                   # aws | hybrid
 #   invites     admin invites for STUDENTS (a student joins the invited class). Teacher and
 #               admin invites always work: they are the only way to create those accounts.
 #   classCodes  teachers share a per-class join code; students enter it on their dashboard.
+#   inviteLinks how invites reach people. true: NO email is sent; the admin copies the invite
+#               link from Admin → Users and sends it themselves (MVP while email isn't set up).
+#               false: invites are emailed (SES) and the link is never shown on screen.
+#               Missing → false. Pending invites keep working when it is flipped.
 #   Turning one off hides its screens and its API refuses; the data stays. Flip them here,
 #   no code change (backend/CLASS_CODE_PLAN.md §1.6).
 deployments:
@@ -248,6 +255,7 @@ deployments:
     features:
       invites: true
       classCodes: false
+      inviteLinks: false             # invites are emailed (SES)
   hybrid:
     providers:
       database: supabase
@@ -259,6 +267,8 @@ deployments:
     features:                        # MVP: students join with a class code; student invites
       invites: false                 # (sent by email) are off until email delivery works
       classCodes: true
+      inviteLinks: true              # MVP: no email; admins copy teacher/admin invite links.
+                                     # Later: false → invites are emailed again (FREE_TIER_HYBRID.md §7c)
     urls:                            # merged over urls.production; set your real hosts
       web: https://grade-ant.com     # production site (Netlify grade-ant); dev site is gradeant.netlify.app
       api: https://gradeant-api.onrender.com

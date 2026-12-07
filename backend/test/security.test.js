@@ -41,6 +41,9 @@ async function seed({ graded = false } = {}) {
 
 beforeEach(async () => {
   await startServer()
+  // These tests read invite links out of the emails: the emailed mode (features.inviteLinks off).
+  // Link mode (the hybrid MVP setting) is covered in inviteLinks.test.js.
+  config.app.features.inviteLinks = false
   const password = await hashLoginPassword(PASSWORD)
   await putUsers(USERS.map((u) => ({ ...u, password })))
 })

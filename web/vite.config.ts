@@ -28,7 +28,11 @@ function loadAppConfig(mode: string) {
   // Feature switches (backend/CLASS_CODE_PLAN.md §1.6): the selected target's, in EVERY mode, so the
   // screens match what the API allows. Missing → invites on, class codes off (today's behaviour).
   const switches = doc?.deployments?.[doc?.deployment ?? 'aws']?.features ?? {}
-  const features = { invites: switches.invites ?? true, classCodes: switches.classCodes ?? false }
+  const features = {
+    invites: switches.invites ?? true,
+    classCodes: switches.classCodes ?? false,
+    inviteLinks: switches.inviteLinks ?? false,
+  }
   return { urls: { api: urls.api, upload: urls.upload || '' }, api: doc.api, pages: doc.pages, roles, features }
 }
 

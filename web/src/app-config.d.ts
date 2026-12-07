@@ -30,7 +30,7 @@ interface AppConfig {
   pages: { firstLogin: string }
   roles: Record<'student' | 'teacher' | 'admin', AppConfigRole>
   /** Feature switches of the selected deployment target (app.yaml deployments.<name>.features). */
-  features: { invites: boolean; classCodes: boolean }
+  features: { invites: boolean; classCodes: boolean; inviteLinks: boolean }
 }
 
 declare const __APP_CONFIG__: AppConfig

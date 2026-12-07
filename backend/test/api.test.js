@@ -12,6 +12,9 @@ let USERS
 
 before(async () => {
   await startServer()
+  // These tests read invite links out of the emails: the emailed mode (features.inviteLinks off).
+  // Link mode (the hybrid MVP setting) is covered in inviteLinks.test.js.
+  config.app.features.inviteLinks = false
   const password = await hashLoginPassword(PASSWORD)
   USERS = [
     { email: 'admin@x.edu', user_id: 'A1', name: 'Alex', userRole: 'admin', password },

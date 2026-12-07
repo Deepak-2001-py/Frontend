@@ -188,6 +188,44 @@ def test_student_invite_refused_while_off_teacher_invite_allowed(monkeypatch):
     admin._require_student_invites('admin')
 
 
+def test_invite_links_switch(env, monkeypatch):
+    """features.inviteLinks (same as Node's inviteLinks.test.js): on → no email, the admin gets the link,
+    pending invites list it again and can be cancelled; off → emailed, the link is never returned."""
+    ddb, m = env
+    admin = m['admin']
+    switches = {'invites': False, 'classCodes': True, 'inviteLinks': True}
+    monkeypatch.setattr(admin.config, 'features', lambda: dict(switches))
+    mailed = []
+    monkeypatch.setattr(admin, '_send_invite_email', lambda email, name, link: mailed.append(email))
+
+    status, res = call(admin, '/admin', {'operation': 'inviteUsers',
+                                         'invitees': [{'email': 'newt@x.edu', 'name': 'New', 'role': 'teacher'}]}, 'admin@x.edu')
+    assert status == 200 and res['delivery'] == 'link' and mailed == []
+    link = res['links'][0]['link']
+    assert '/first-login?token=' in link and res['links'][0]['role'] == 'teacher'
+    token = link.split('token=')[1]
+
+    status, listed = call(admin, '/admin', {'operation': 'listInvites'}, 'admin@x.edu')
+    row = next(i for i in listed['invites'] if i['email'] == 'newt@x.edu')
+    assert status == 200 and row['link'] == link and row['expired'] is False
+    assert call(admin, '/admin', {'operation': 'listInvites'}, 't@x.edu')[0] == 403
+
+    status, done = call(admin, '/admin', {'operation': 'cancelInvite', 'userId': row['userId']}, 'admin@x.edu')
+    assert status == 200 and done == {'cancelled': 1}
+    status, body = call(admin, '/admin', {'operation': 'getInviteDetails', 'token': token})
+    assert status == 400 and body['message'] == 'This invite was cancelled. Ask your admin for a new one.'
+    assert call(admin, '/admin', {'operation': 'completeFirstLogin', 'token': token, 'password': 'Welcome123'})[0] == 400
+    assert 'Item' not in ddb.Table('GradeAnt_Users').get_item(Key={'user_id': row['userId']})
+    assert call(admin, '/admin', {'operation': 'cancelInvite', 'userId': row['userId']}, 'admin@x.edu')[0] == 404
+
+    switches['inviteLinks'] = False
+    status, res = call(admin, '/admin', {'operation': 'inviteUsers',
+                                         'invitees': [{'email': 'mailed@x.edu', 'name': 'M', 'role': 'teacher'}]}, 'admin@x.edu')
+    assert status == 200 and res == {'invited': 1, 'delivery': 'email'} and mailed == ['mailed@x.edu']
+    listed = call(admin, '/admin', {'operation': 'listInvites'}, 'admin@x.edu')[1]
+    assert listed['delivery'] == 'email' and 'token=' not in json.dumps(listed)
+
+
 # 5 -------------------------------------------------------------------------------------------
 def test_students_upload_only_for_their_own_classes(env):
     ddb, m = env

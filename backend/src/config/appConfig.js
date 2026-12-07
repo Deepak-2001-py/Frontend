@@ -57,7 +57,7 @@ export const SUPPORTED = {
       'listUsers', 'updateUserStatus', 'deleteUser', 'inviteUsers', 'listResetRequests', 'approveResetRequest',
       'rejectResetRequest', 'generateTempPassword', 'getPermissionMatrix', 'listContent', 'updatePostStatus',
       'getAnalytics', 'listTickets', 'assignTicket', 'resolveTicket', 'listAuditLogs', 'getSettings',
-      'updateSettings', 'getProfile', 'updateProfile', 'changeOwnPassword',
+      'updateSettings', 'getProfile', 'updateProfile', 'changeOwnPassword', 'listInvites', 'cancelInvite',
     ].map((op) => [op, [A]]),
   ),
 }
@@ -81,7 +81,7 @@ export const PROVIDERS = {
  * target's features apply in EVERY mode, so dev, test and production (and the web bundle, which
  * reads the same file) always agree. See backend/CLASS_CODE_PLAN.md §1.6.
  */
-export const FEATURES = { invites: true, classCodes: false }
+export const FEATURES = { invites: true, classCodes: false, inviteLinks: false }
 export const DEFAULT_DEPLOYMENT = 'aws'
 export const AWS_PROVIDERS = { database: 'dynamodb', ai: 'gemini', email: 'ses', secrets: 'aws', grading: 'lambda' }
 const URL_OVERRIDES = ['web', 'api', 'upload', 'corsOrigins']

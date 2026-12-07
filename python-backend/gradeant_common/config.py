@@ -50,7 +50,7 @@ SUPPORTED = {
         'listUsers', 'updateUserStatus', 'deleteUser', 'inviteUsers', 'listResetRequests', 'approveResetRequest',
         'rejectResetRequest', 'generateTempPassword', 'getPermissionMatrix', 'listContent', 'updatePostStatus',
         'getAnalytics', 'listTickets', 'assignTicket', 'resolveTicket', 'listAuditLogs', 'getSettings',
-        'updateSettings', 'getProfile', 'updateProfile', 'changeOwnPassword')},
+        'updateSettings', 'getProfile', 'updateProfile', 'changeOwnPassword', 'listInvites', 'cancelInvite')},
 }
 
 
@@ -194,7 +194,7 @@ PROVIDERS = {
 }
 # Feature switches per target (deployments.<name>.features), same names and defaults as Node's
 # appConfig.js FEATURES (pinned by tests/test_config_providers.py). backend/CLASS_CODE_PLAN.md §1.6.
-FEATURES = {'invites': True, 'classCodes': False}
+FEATURES = {'invites': True, 'classCodes': False, 'inviteLinks': False}
 DEFAULT_DEPLOYMENT = 'aws'
 AWS_PROVIDERS = {'database': 'dynamodb', 'ai': 'gemini', 'email': 'ses', 'secrets': 'aws', 'grading': 'lambda'}
 

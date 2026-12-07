@@ -3,6 +3,7 @@ import { FEATURES } from '../../config'
 import { adminApiRequest } from '../../lib/api'
 import AdminLayout, { capitalize, useAdminAlert } from './AdminLayout'
 import { AdminModal, ConfirmButton, useAdminData, useDebounced } from './adminShared'
+import { InviteLinksResult, PendingInvites, type InviteLink } from './InviteLinks'
 
 // While student invites are off (app.yaml features.invites), unassigned rows default to teacher:
 // the API refuses student invites then (backend/CLASS_CODE_PLAN.md O1).
@@ -64,11 +65,14 @@ function AddPeopleWizard({
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [sending, setSending] = useState(false)
+  // features.inviteLinks: the links just created, shown for copying instead of closing the wizard.
+  const [created, setCreated] = useState<InviteLink[] | null>(null)
 
   // Reset each time the wizard opens.
   useEffect(() => {
     if (!open) return
     setStep(1)
+    setCreated(null)
     setQueue([])
     setEmail('')
     setName('')
@@ -103,10 +107,17 @@ function AddPeopleWizard({
     setSending(true)
     try {
       // Unassigned rows default to DEFAULT_INVITE_ROLE, matching the role select.
-      await adminApiRequest('inviteUsers', { invitees: queue.map((p) => ({ ...p, role: p.role || DEFAULT_INVITE_ROLE })) })
-      showAlert(`Sent ${queue.length} invite(s).`, 'success')
-      onClose()
+      const res = await adminApiRequest<{ invited?: number; delivery?: string; links?: InviteLink[] }>('inviteUsers', {
+        invitees: queue.map((p) => ({ ...p, role: p.role || DEFAULT_INVITE_ROLE })),
+      })
       onSent()
+      if (res?.delivery === 'link' && res.links?.length) {
+        setCreated(res.links)
+        showAlert(`Created ${res.links.length} invite link(s). Copy and send each one.`, 'success')
+      } else {
+        showAlert(`Sent ${queue.length} invite email(s).`, 'success')
+        onClose()
+      }
     } catch (err) {
       showAlert(`Couldn't send invites: ${(err as Error).message}`, 'danger')
     } finally {
@@ -136,13 +147,13 @@ function AddPeopleWizard({
         </div>
       }
     >
-      <div className={`admin-wizard-step${step === 1 ? ' active' : ''}`}>
+      <div className={`admin-wizard-step${step === 1 && !created ? ' active' : ''}`}>
         <div className="admin-onboard-choice">
           <div className={`admin-onboard-choice-card${mode === 'invite' ? ' active' : ''}`} onClick={() => setMode('invite')}>
             <div className="admin-onboard-choice-icon">
               <span className="material-icons">mail</span>
             </div>
-            <div className="admin-onboard-choice-title">Invite by email</div>
+            <div className="admin-onboard-choice-title">{FEATURES.inviteLinks ? 'Invite by link' : 'Invite by email'}</div>
             <div className="admin-onboard-choice-sub">Add a few people one at a time.</div>
           </div>
           <div
@@ -198,7 +209,11 @@ function AddPeopleWizard({
               </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="form-text">An invite email with a setup link will be sent.</span>
+              <span className="form-text">
+                {FEATURES.inviteLinks
+                  ? "You'll get a setup link to copy and send yourself. No email is sent."
+                  : 'An invite email with a setup link will be sent.'}
+              </span>
               <button type="button" className="btn btn-secondary" onClick={addToList}>
                 + Add to list
               </button>
@@ -226,7 +241,9 @@ function AddPeopleWizard({
         </div>
       </div>
 
-      <div className={`admin-wizard-step${step === 2 ? ' active' : ''}`}>
+      {created && <InviteLinksResult links={created} onDone={onClose} />}
+
+      <div className={`admin-wizard-step${step === 2 && !created ? ' active' : ''}`}>
         <div className="table-responsive">
           <table className="data-table">
             <thead>
@@ -279,7 +296,7 @@ function AddPeopleWizard({
             Back
           </button>
           <button type="button" className="btn btn-primary" disabled={sending} onClick={send}>
-            {sending ? 'Sending…' : 'Send invites →'}
+            {sending ? 'Creating…' : FEATURES.inviteLinks ? 'Create invite links →' : 'Send invites →'}
           </button>
         </div>
       </div>
@@ -303,6 +320,7 @@ function UsersBody({
   const [role, setRole] = useState('')
   const [status, setStatus] = useState('')
   const debouncedSearch = useDebounced(search.trim())
+  const [pendingKey, setPendingKey] = useState(0)
   const { data, error, reload } = useAdminData<{ users?: User[]; total?: number }>('listUsers', { search: debouncedSearch, role, status })
   const users = data?.users ?? []
   const total = data ? (data.total ?? users.length) : null
@@ -354,6 +372,8 @@ function UsersBody({
           <option value="suspended">Suspended</option>
         </select>
       </div>
+
+      <PendingInvites refreshKey={pendingKey} onChange={() => void reload(true)} />
 
       <div className="table-responsive">
         <table className="data-table">
@@ -419,7 +439,10 @@ function UsersBody({
         startWithImport={wizard === 'import'}
         fileRef={fileRef}
         onClose={closeWizard}
-        onSent={() => void reload(true)}
+        onSent={() => {
+          void reload(true)
+          setPendingKey((k) => k + 1)
+        }}
       />
     </>
   )
