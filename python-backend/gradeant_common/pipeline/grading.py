@@ -215,8 +215,21 @@ def parse_marks(text, max_marks):
     return _clean(marks), '' if reasoning is None else str(reasoning)
 
 
+NO_ANSWER_REASONING = 'No answer was given.'
+NO_ANSWER_FEEDBACK = 'No answer was given for this question, so it earns no marks.'
+
+
 def evaluate(qa_item, client, *, persona='balanced', partial_credit=True, attempts=3):
-    """One graded copy of qa_item (+ marks, reasoning, feedback). Raises GradingError."""
+    """One graded copy of qa_item (+ marks, reasoning, feedback). Raises GradingError.
+    An empty answer (e.g. the student confirmed "I left this blank") gets 0 marks without a model
+    call: nothing to mark, and a model must never invent marks for it."""
+    answer = qa_item.get('student_answer')
+    if not (isinstance(answer, str) and answer.strip()):
+        result = dict(qa_item)
+        result['marks'] = 0
+        result['reasoning'] = NO_ANSWER_REASONING
+        result['feedback'] = NO_ANSWER_FEEDBACK
+        return result
     prompt = build_eval_prompt(qa_item, persona, partial_credit)
     marks = reasoning = None
     last = None

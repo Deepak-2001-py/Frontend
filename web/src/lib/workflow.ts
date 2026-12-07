@@ -229,7 +229,8 @@ export const approveRubric = (assignmentId: string, rubric: RubricItem[]) =>
   workflowRequest<{ qp_status?: QpStatus }>('approveRubric', { assignment_id: assignmentId, rubric })
 
 export const startGrading = (assignmentId: string) =>
-  workflowRequest<{ ok: boolean }>('startGrading', { assignment_id: assignmentId })
+  // waiting: students whose answers are read but not all reviewed yet (not graded by this start).
+  workflowRequest<{ ok: boolean; triggered?: number; waiting?: number }>('startGrading', { assignment_id: assignmentId })
 
 // ---- Teacher: grading run & review (§15, §16, §19) ----
 

@@ -161,7 +161,7 @@ export default function CreateAssignment() {
           method={method}
           go={go}
           onError={(m) => show(m, 'danger')}
-          onStarted={() => navigate(`/teacher/assignments/${encodeURIComponent(a.assignment_id)}/grading`)}
+          onStarted={(started) => navigate(`/teacher/assignments/${encodeURIComponent(a.assignment_id)}/grading`, { state: { started } })}
         />
       )}
     </WorkflowPage>
@@ -1041,7 +1041,7 @@ function VerifyStep({
   assignment: Assignment
   method: GradingMethod
   go: (k: StepKey) => void
-  onStarted: () => void
+  onStarted: (started: { triggered: number; waiting: number }) => void
   onError: (m: string) => void
 }) {
   const rubric = useAsync((force) => getRubric(assignment.assignment_id, force), [assignment.assignment_id])
@@ -1105,8 +1105,8 @@ function VerifyStep({
   async function start() {
     setBusy(true)
     try {
-      await startGrading(assignment.assignment_id)
-      onStarted()
+      const res = await startGrading(assignment.assignment_id)
+      onStarted({ triggered: res?.triggered ?? 0, waiting: res?.waiting ?? 0 })
     } catch (err) {
       onError(`Couldn't start grading: ${(err as Error).message}`)
     } finally {

@@ -5,10 +5,10 @@
 //            text, fanned out to every student's denormalised copy)
 import { HttpError, isConditionalCheckFailed, badRequest, conflict, forbidden, reply } from '../lib/errors.js'
 import { isoNaive, pyStr, sortBy, truthy } from '../lib/py.js'
-import { getRow, studentRows, summaryRows, updateRow } from '../repositories/grading.repository.js'
+import { getRow, studentRows, updateRow } from '../repositories/grading.repository.js'
 import * as wf from '../repositories/workflow.repository.js'
 import { canManage, firstOwner, ownerResolver } from './ownership.js'
-import { RANK, qpState, rank } from './workflow/context.js'
+import { RANK, gradingRows, qpState, rank } from './workflow/context.js'
 import { mergeEdits, totalMarks, writeSchemaFiles } from './workflow/qpSchema.js'
 
 /**
@@ -25,6 +25,44 @@ async function answersLocked(studentId, assignmentId) {
 
 const keyStr = (v) => pyStr(truthy(v) ? v : '')
 const isMissing = (v) => v === undefined || v === null
+
+// Corrected text is stored exactly as written (LaTeX, Markdown, Unicode), after three normalisations:
+// Windows line endings → \n, blank lines at the very start and trailing whitespace removed. Anything
+// that isn't clean text is refused per item with a reason, never stored (and never crashes the write:
+// Postgres rejects \u0000). Same rules in python-backend/functions/corrections.py.
+export const MAX_ANSWER_TEXT = 20_000
+export const MAX_QUESTION_TEXT = 2_000
+// eslint-disable-next-line no-control-regex
+const BAD_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+
+/** → { text } or { error } (the error names the field; the caller adds which item). */
+export function cleanCorrection(value, { field, max }) {
+  if (typeof value !== 'string') return { error: `${field} must be text` }
+  if (BAD_CHARS.test(value)) return { error: `${field} has characters that can't be stored (control characters)` }
+  const text = value.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '')
+  if (text.length > max) return { error: `${field} is longer than ${max} characters` }
+  return { text }
+}
+
+/** is_latex: missing → false; otherwise it must be a real boolean ("false" would read as true). */
+function latexFlag(value) {
+  if (isMissing(value)) return { value: false }
+  if (typeof value === 'boolean') return { value }
+  return { error: 'is_latex must be true or false' }
+}
+
+/**
+ * Every student with rows for this paper, graded or not (a question fix must reach students who
+ * haven't been graded yet), with the first teacher_id on their rows for the legacy ownership check.
+ */
+async function studentsOnPaper(assignmentId, qpId) {
+  const assignment = (await wf.getAssignment(assignmentId)) ?? { assignment_id: assignmentId, qp_id: qpId }
+  const byStudent = await gradingRows({ ...assignment, assignment_id: assignmentId, qp_id: qpId })
+  return [...byStudent].map(([studentId, entry]) => ({
+    student_id: studentId,
+    teacher_id: firstOwner([entry.summary, ...entry.details].filter(Boolean)),
+  }))
+}
 
 export async function getAnswersForCorrection(body, caller) {
   const { student_id: studentId, assignment_id: assignmentId, qp_id: qpId } = body
@@ -49,6 +87,8 @@ export async function getAnswersForCorrection(body, caller) {
     question: item.question ?? null,
     student_answer: item.student_answer ?? null,
     is_latex: item.is_latex ?? false,
+    // The student confirmed they left it unanswered (an empty answer that counts as reviewed).
+    blank: item.answer_blank === true,
     max_marks: item.max_marks ?? null,
     status: item.status ?? null,
     corrected_by: item.corrected_by ?? null,
@@ -76,8 +116,6 @@ export async function submitAnswerCorrections(body, caller) {
     const c = correction && typeof correction === 'object' ? correction : {}
     const evaluationId = c.evaluation_id
     const questionNumber = c.question_number
-    const answer = c.corrected_answer
-    const isLatex = truthy(c.is_latex ?? false)
 
     if (!truthy(evaluationId)) {
       errors.push('Missing evaluation_id in correction')
@@ -87,10 +125,35 @@ export async function submitAnswerCorrections(body, caller) {
       errors.push(`Missing question_number for evaluation_id ${evaluationId}`)
       continue
     }
-    if (isMissing(answer) || pyStr(answer).trim() === '') {
+    // blank: true = the student confirms they left this question unanswered (saved as an empty answer).
+    if (!isMissing(c.blank) && typeof c.blank !== 'boolean') {
+      errors.push(`blank must be true or false for evaluation_id ${evaluationId}`)
+      continue
+    }
+    const blank = c.blank === true
+    let answer = ''
+    if (!isMissing(c.corrected_answer)) {
+      const cleaned = cleanCorrection(c.corrected_answer, { field: 'corrected_answer', max: MAX_ANSWER_TEXT })
+      if (cleaned.error) {
+        errors.push(`${cleaned.error} (evaluation_id ${evaluationId})`)
+        continue
+      }
+      answer = cleaned.text
+    }
+    if (blank && answer) {
+      errors.push(`blank is only for an empty answer (evaluation_id ${evaluationId})`)
+      continue
+    }
+    if (!blank && !answer) {
       errors.push(`corrected_answer is required for evaluation_id ${evaluationId}`)
       continue
     }
+    const latex = latexFlag(c.is_latex)
+    if (latex.error) {
+      errors.push(`${latex.error} (evaluation_id ${evaluationId})`)
+      continue
+    }
+    const isLatex = blank ? false : latex.value
     try {
       // Only the owning student may correct their own answer.
       const existing = await getRow(evaluationId)
@@ -109,10 +172,11 @@ export async function submitAnswerCorrections(body, caller) {
         continue
       }
       let expression =
-        'SET student_answer = :sa, is_latex = :il, #st = :status, corrected_by = :cb, corrected_at = :ca, updated_at = :ua'
+        'SET student_answer = :sa, is_latex = :il, answer_blank = :bl, #st = :status, corrected_by = :cb, corrected_at = :ca, updated_at = :ua'
       const values = {
         ':sa': answer,
         ':il': isLatex,
+        ':bl': blank,
         ':status': 'corrected',
         ':cb': caller.user_id,
         ':ca': now,
@@ -132,7 +196,7 @@ export async function submitAnswerCorrections(body, caller) {
         ExpressionAttributeNames: { '#st': 'status', '#qn': 'question_number' },
         ExpressionAttributeValues: values,
       })
-      updated.push({ evaluation_id: evaluationId, question_number: questionNumber, updated: true, is_latex: isLatex })
+      updated.push({ evaluation_id: evaluationId, question_number: questionNumber, updated: true, is_latex: isLatex, blank })
     } catch (err) {
       if (isConditionalCheckFailed(err)) errors.push(`No matching question_number ${pyStr(questionNumber)} for evaluation_id ${evaluationId}`)
       else errors.push(`Failed to correct evaluation_id ${evaluationId}: ${err?.message}`)
@@ -153,8 +217,6 @@ export async function submitAnswerCorrections(body, caller) {
   return reply(errors.length ? 207 : 200, response)
 }
 
-/** Roster for a question paper — every student's summary row (type-index). */
-const classRoster = (qpId, assignmentId) => summaryRows(assignmentId, qpId)
 
 /**
  * The assignment, when its question paper was parsed on upload and the caller may manage it; else null
@@ -237,7 +299,7 @@ export async function getQuestionsForCorrection(body, caller) {
     return { qp_id: qpId, assignment_id: assignmentId, questions }
   }
 
-  let roster = await classRoster(qpId, assignmentId)
+  let roster = await studentsOnPaper(assignmentId, qpId)
   if (caller.role === 'teacher') {
     const resolve = ownerResolver()
     const allowed = await Promise.all(roster.map((g) => canManage(caller, assignmentId, g.teacher_id, resolve)))
@@ -278,29 +340,54 @@ export async function submitQuestionCorrections(body, caller) {
   if (!truthy(qpId) || !truthy(assignmentId)) throw badRequest('qp_id and assignment_id are required')
   if (!Array.isArray(corrections) || !corrections.length) throw badRequest('corrections (non-empty array) is required')
 
-  // Parsed on upload: the stored copy first (text and marks, D5), then any students' rows below.
-  const paper = await storedPaper(assignmentId, qpId, caller)
-  const stored = paper ? await updateStoredQuestions(paper, corrections, caller) : null
-
-  const roster = await classRoster(qpId, assignmentId)
-  const resolve = ownerResolver()
-  const now = isoNaive()
-  const updatedQuestions = []
+  // Every correction is checked first; the SAME cleaned text then goes to the stored paper and to
+  // every student's copy. A refused correction changes nothing anywhere.
   const errors = []
-
+  const checked = []
   for (const correction of corrections) {
     const c = correction && typeof correction === 'object' ? correction : {}
-    const questionNumber = c.question_number
-    const subpart = c.subpart ?? null
-    const text = c.corrected_question
-    const isLatex = truthy(c.is_latex ?? false)
-    // Marks edits exist only for stored papers (validated by mergeEdits above).
-    const marks = stored && Object.hasOwn(c, 'corrected_max_marks') ? c.corrected_max_marks : undefined
-    const hasText = !(isMissing(text) || pyStr(text).trim() === '')
-    if (isMissing(questionNumber)) {
+    const label = pyStr(c.question_number)
+    if (isMissing(c.question_number)) {
       errors.push('Missing question_number in correction')
       continue
     }
+    let text = null
+    if (!isMissing(c.corrected_question)) {
+      const cleaned = cleanCorrection(c.corrected_question, { field: 'corrected_question', max: MAX_QUESTION_TEXT })
+      if (cleaned.error) {
+        errors.push(`${cleaned.error} (question_number ${label})`)
+        continue
+      }
+      text = cleaned.text || null
+    }
+    const latex = latexFlag(c.is_latex)
+    if (latex.error) {
+      errors.push(`${latex.error} (question_number ${label})`)
+      continue
+    }
+    const out = { ...c, is_latex: latex.value }
+    if (text) out.corrected_question = text
+    else delete out.corrected_question
+    checked.push(out)
+  }
+
+  // Parsed on upload: the stored copy first (text and marks, D5), then any students' rows below.
+  const paper = await storedPaper(assignmentId, qpId, caller)
+  const stored = paper && checked.length ? await updateStoredQuestions(paper, checked, caller) : null
+
+  const roster = await studentsOnPaper(assignmentId, qpId)
+  const resolve = ownerResolver()
+  const now = isoNaive()
+  const updatedQuestions = []
+
+  for (const c of checked) {
+    const questionNumber = c.question_number
+    const subpart = c.subpart ?? null
+    const text = c.corrected_question
+    const isLatex = c.is_latex
+    // Marks edits exist only for stored papers (validated by mergeEdits above).
+    const marks = stored && Object.hasOwn(c, 'corrected_max_marks') ? c.corrected_max_marks : undefined
+    const hasText = Boolean(text)
     if (!hasText && marks === undefined) {
       errors.push(`corrected_question is required for question_number ${pyStr(questionNumber)}`)
       continue

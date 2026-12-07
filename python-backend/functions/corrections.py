@@ -9,6 +9,7 @@ Same behaviour as backend/src/services/correction.service.js.
 """
 import datetime
 import json
+import re
 
 from gradeant_common import dynamo, grading, qp_questions
 from gradeant_common.dispatch import operations
@@ -24,6 +25,58 @@ def _now():
 
 def _key_str(value):
     return str(value) if value else ''
+
+
+# Corrected text is stored exactly as written, after three normalisations: Windows line endings → \n,
+# blank lines at the very start and trailing whitespace removed. Anything that isn't clean text is
+# refused per item with a reason. Same rules as backend/src/services/correction.service.js.
+MAX_ANSWER_TEXT = 20_000
+MAX_QUESTION_TEXT = 2_000
+_BAD_CHARS = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+
+def clean_correction(value, field, max_len):
+    """→ (text, None) or (None, error)."""
+    if not isinstance(value, str):
+        return None, f'{field} must be text'
+    if _BAD_CHARS.search(value):
+        return None, f"{field} has characters that can't be stored (control characters)"
+    text = re.sub(r'\s+$', '', re.sub(r'^(?:[ \t]*\n)+', '', re.sub(r'\r\n?', '\n', value)))
+    if len(text) > max_len:
+        return None, f'{field} is longer than {max_len} characters'
+    return text, None
+
+
+def _latex_flag(value):
+    """is_latex: missing → False; otherwise a real boolean ("false" would read as true)."""
+    if value is None:
+        return False, None
+    if isinstance(value, bool):
+        return value, None
+    return None, 'is_latex must be true or false'
+
+
+def _students_on_paper(assignment_id, qp_id):
+    """Every student with rows for this paper, graded or not (a question fix must reach students who
+    haven't been graded yet), with the first teacher_id on their rows (legacy ownership check)."""
+    rows = grading.assignment_rows(assignment_id, qp_id)
+    if rows is None:
+        candidates = {s['student_id'] for s in grading.summary_rows(assignment_id, qp_id) if s.get('student_id')}
+        try:
+            subs = dynamo.query_all(dynamo.table('submissions'), KeyConditionExpression='assignment_id = :a',
+                                    ExpressionAttributeValues={':a': assignment_id})
+        except Exception as e:  # noqa: BLE001 — no submissions table (old deployments): graded students only
+            if 'ResourceNotFound' not in type(e).__name__ and 'ResourceNotFound' not in str(e):
+                raise
+            subs = []
+        candidates |= {s['student_id'] for s in subs if s.get('student_id')}
+        rows = [r for sid in sorted(candidates) for r in grading.student_rows(sid, assignment_id=assignment_id, qp_id=qp_id)]
+    owners = {}
+    for r in rows:
+        sid = r.get('student_id')
+        if sid and (sid not in owners or (not owners[sid] and r.get('teacher_id'))):
+            owners[sid] = r.get('teacher_id')
+    return [{'student_id': sid, 'teacher_id': owner} for sid, owner in owners.items()]
 
 
 def answers_locked(student_id, assignment_id):
@@ -58,6 +111,8 @@ def get_answers_for_correction(body, caller):
         'question': item.get('question'),
         'student_answer': item.get('student_answer'),
         'is_latex': item.get('is_latex', False),
+        # The student confirmed they left it unanswered (an empty answer that counts as reviewed).
+        'blank': item.get('answer_blank') is True,
         'max_marks': item.get('max_marks'),
         'status': item.get('status'),
         'corrected_by': item.get('corrected_by'),
@@ -80,8 +135,6 @@ def submit_answer_corrections(body, caller):
         c = correction if isinstance(correction, dict) else {}
         evaluation_id = c.get('evaluation_id')
         question_number = c.get('question_number')
-        answer = c.get('corrected_answer')
-        is_latex = bool(c.get('is_latex', False))
 
         if not evaluation_id:
             errors.append('Missing evaluation_id in correction')
@@ -89,9 +142,29 @@ def submit_answer_corrections(body, caller):
         if question_number is None:
             errors.append(f'Missing question_number for evaluation_id {evaluation_id}')
             continue
-        if answer is None or str(answer).strip() == '':
+        # blank: True = the student confirms they left this question unanswered (saved as an empty answer).
+        if c.get('blank') is not None and not isinstance(c.get('blank'), bool):
+            errors.append(f'blank must be true or false for evaluation_id {evaluation_id}')
+            continue
+        blank = c.get('blank') is True
+        answer = ''
+        if c.get('corrected_answer') is not None:
+            answer, problem = clean_correction(c.get('corrected_answer'), 'corrected_answer', MAX_ANSWER_TEXT)
+            if problem:
+                errors.append(f'{problem} (evaluation_id {evaluation_id})')
+                continue
+        if blank and answer:
+            errors.append(f'blank is only for an empty answer (evaluation_id {evaluation_id})')
+            continue
+        if not blank and not answer:
             errors.append(f'corrected_answer is required for evaluation_id {evaluation_id}')
             continue
+        is_latex, problem = _latex_flag(c.get('is_latex'))
+        if problem:
+            errors.append(f'{problem} (evaluation_id {evaluation_id})')
+            continue
+        if blank:
+            is_latex = False
         try:
             # Only the owning student may correct their own answer.
             existing = grading.get_row(evaluation_id)
@@ -107,8 +180,9 @@ def submit_answer_corrections(body, caller):
             if locked[assignment_id]:
                 errors.append(f'evaluation_id {evaluation_id} has already been graded and can no longer be changed.')
                 continue
-            expression = 'SET student_answer = :sa, is_latex = :il, #st = :status, corrected_by = :cb, corrected_at = :ca, updated_at = :ua'
-            values = {':sa': answer, ':il': is_latex, ':status': 'corrected', ':cb': caller['user_id'],
+            expression = ('SET student_answer = :sa, is_latex = :il, answer_blank = :bl, #st = :status, corrected_by = :cb, '
+                          'corrected_at = :ca, updated_at = :ua')
+            values = {':sa': answer, ':il': is_latex, ':bl': blank, ':status': 'corrected', ':cb': caller['user_id'],
                       ':ca': now, ':ua': now, ':qn': question_number}
             if isinstance(existing.get('student_answer'), str):
                 # Keep the text as read from the paper (once, never overwritten), so grading can tell a
@@ -122,7 +196,8 @@ def submit_answer_corrections(body, caller):
                 ExpressionAttributeNames={'#st': 'status', '#qn': 'question_number'},
                 ExpressionAttributeValues=values,
             )
-            updated.append({'evaluation_id': evaluation_id, 'question_number': question_number, 'updated': True, 'is_latex': is_latex})
+            updated.append({'evaluation_id': evaluation_id, 'question_number': question_number, 'updated': True, 'is_latex': is_latex,
+                            'blank': blank})
         except Exception as e:  # noqa: BLE001 — reported per correction, like the original
             if dynamo.is_conditional_check_failed(e):
                 errors.append(f'No matching question_number {question_number} for evaluation_id {evaluation_id}')
@@ -219,7 +294,7 @@ def get_questions_for_correction(body, caller):
         } for q in paper['questions']]
         return create_response(200, {'qp_id': qp_id, 'assignment_id': assignment_id, 'questions': questions})
 
-    roster = grading.summary_rows(assignment_id, qp_id)
+    roster = _students_on_paper(assignment_id, qp_id)
     if caller['role'] == 'teacher':
         resolve = owner_resolver()
         roster = [g for g in roster if can_manage(caller, assignment_id, g.get('teacher_id'), resolve)]
@@ -260,26 +335,46 @@ def submit_question_corrections(body, caller):
     if not isinstance(corrections, list) or not corrections:
         raise ApiError(400, 'corrections (non-empty array) is required')
 
-    # Parsed on upload: the stored copy first (text and marks, D5), then any students' rows below.
-    paper = _stored_paper(assignment_id, qp_id, caller)
-    stored = _update_stored_questions(paper, corrections, caller) if paper else None
-
-    roster = grading.summary_rows(assignment_id, qp_id)
-    resolve = owner_resolver()
-    now = _now()
-    updated_questions, errors = [], []
-
+    # Every correction is checked first; the SAME cleaned text then goes to the stored paper and to
+    # every student's copy. A refused correction changes nothing anywhere.
+    errors, checked = [], []
     for correction in corrections:
         c = correction if isinstance(correction, dict) else {}
+        if c.get('question_number') is None:
+            errors.append('Missing question_number in correction')
+            continue
+        text = None
+        if c.get('corrected_question') is not None:
+            text, problem = clean_correction(c.get('corrected_question'), 'corrected_question', MAX_QUESTION_TEXT)
+            if problem:
+                errors.append(f"{problem} (question_number {c.get('question_number')})")
+                continue
+        is_latex, problem = _latex_flag(c.get('is_latex'))
+        if problem:
+            errors.append(f"{problem} (question_number {c.get('question_number')})")
+            continue
+        out = {k: v for k, v in c.items() if k != 'corrected_question'}
+        out['is_latex'] = is_latex
+        if text:
+            out['corrected_question'] = text
+        checked.append(out)
+
+    # Parsed on upload: the stored copy first (text and marks, D5), then any students' rows below.
+    paper = _stored_paper(assignment_id, qp_id, caller)
+    stored = _update_stored_questions(paper, checked, caller) if paper and checked else None
+
+    roster = _students_on_paper(assignment_id, qp_id)
+    resolve = owner_resolver()
+    now = _now()
+    updated_questions = []
+
+    for c in checked:
         question_number = c.get('question_number')
         subpart = c.get('subpart')
         text = c.get('corrected_question')
-        is_latex = bool(c.get('is_latex', False))
+        is_latex = c['is_latex']
         marks = c.get('corrected_max_marks') if stored and 'corrected_max_marks' in c else None
-        has_text = not (text is None or str(text).strip() == '')
-        if question_number is None:
-            errors.append('Missing question_number in correction')
-            continue
+        has_text = bool(text)
         if not has_text and marks is None:
             errors.append(f'corrected_question is required for question_number {question_number}')
             continue

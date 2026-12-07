@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import AlertStack from '../../components/AlertStack'
 import WorkflowPage from '../../components/WorkflowPage'
 import { Card, EmptyState, GradeDistribution, LoadError, Notice, PageHeader, Pill, ProgressBar, Spinner, StatTile, StatusPill, StepProgress } from '../../components/ui'
@@ -18,6 +18,9 @@ const STEPS = ['Queue', 'Processing', 'Results', 'Spot-check', 'Publish']
  */
 export default function GradingRun() {
   const { id = '' } = useParams()
+  // Start grading's counts, passed along when it navigated here (CreateAssignment VerifyStep).
+  const started = (useLocation().state as { started?: { waiting?: number } } | null)?.started
+  const waiting = started?.waiting ?? 0
   const navigate = useNavigate()
   const { alerts, show, dismiss } = useAlerts(6000)
   const assignment = useAsync((force) => getAssignment(id, force), [id])
@@ -95,6 +98,17 @@ export default function GradingRun() {
       />
       <StepProgress steps={STEPS} current={step} />
       <AlertStack alerts={alerts} onDismiss={dismiss} />
+      {waiting > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <Notice tone="warning">
+            {waiting} student{waiting === 1 ? " hasn't" : "s haven't"} finished reviewing their answers, so{' '}
+            {waiting === 1 ? 'that paper was' : 'those papers were'} not graded yet. Ask them to save every answer (or mark it
+            as left blank), then start grading again from the{' '}
+            <Link to={`/teacher/assignments/${encodeURIComponent(id)}/setup?step=verify`}>Verify step</Link>. See who in{' '}
+            <Link to={`/teacher/assignments/${encodeURIComponent(id)}/submissions`}>Submissions</Link>.
+          </Notice>
+        </div>
+      )}
       {run.error && <LoadError error={run.error} onRetry={() => run.reload()} />}
       {run.loading && !run.data && <Spinner label="Loading grading run…" />}
 

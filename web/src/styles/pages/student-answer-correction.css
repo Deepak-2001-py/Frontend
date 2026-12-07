@@ -423,3 +423,20 @@ div.question-text { white-space: pre-wrap; }
     .answer-split { grid-template-rows: minmax(0, 1fr) minmax(0, 2fr); }
     .answer-stack { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
 }
+
+/* Blank answers: confirm "I left this blank" (components/correction/CorrectionEditor.tsx). */
+.answer-blank-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    padding: var(--space-2) var(--space-3);
+    border: 1px dashed var(--amber-500, #f59e0b);
+    border-radius: var(--radius-md);
+    background: var(--color-warning-soft, #fef3c7);
+    color: var(--amber-700, #b45309);
+    font-size: var(--text-xs);
+}
+.answer-blank-box.confirmed { border-style: solid; border-color: var(--border-subtle); background: var(--surface-page); color: var(--text-muted); }
+.answer-blank-box .btn { flex: 0 0 auto; padding: 6px 12px; font-size: var(--text-xs); }

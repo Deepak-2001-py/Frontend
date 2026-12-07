@@ -300,3 +300,21 @@ can't read falls back to that page's own text layer, else the sheet fails; a bla
 (`jsonifier: transcribed`, `answers sorted by question`, `answers found` with the empty question labels).
 Tests: `tests/test_pipeline_jsonifier.py` (7 new). Deploy: `deploy/AWS_CONSOLE_PIPELINE.md` Part G.
 
+## 13. Update: blank answers, strict saves, question fixes for everyone (2026-12-08)
+
+- **Blank answers.** A sheet with an empty answer could never be fully reviewed (empty saves were
+  refused), so Start grading skipped that student silently. `submitAnswerCorrections` now accepts
+  `blank: true` with an empty answer ("I left this blank"): stored as `student_answer: ''`,
+  `answer_blank: true`, status `corrected`. Empty without `blank` is still refused. The grader
+  (`pipeline/grading.evaluate`) gives any empty answer 0 marks with a plain note and **no model call**.
+  `startGrading` also returns `waiting` (students not fully reviewed); the web shows it.
+- **Strict saves** (both servers, same rules): corrected text must be a string, no control characters,
+  at most 20,000 characters (answers) / 2,000 (questions); `
+` → `
+`, leading blank lines and
+  trailing whitespace removed; `is_latex` / `blank` must be real booleans. Refused items are reported
+  per item (207 / 404) and never stored; the web shows the server's reason instead of "Saved".
+- **Question fixes reach every student**: `submitQuestionCorrections` / `getQuestionsForCorrection`
+  used only graded students' summary rows; they now use every student with rows on the paper, and the
+  same cleaned text goes to the stored paper and every copy.
+

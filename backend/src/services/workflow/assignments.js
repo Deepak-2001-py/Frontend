@@ -389,8 +389,13 @@ export async function startGrading(body, caller) {
   if (item.qp_status !== 'rubric_reviewed') throw conflict('Approve the rubric before grading starts.')
   const byStudent = await gradingRows(item)
   let triggered = 0
+  // Students whose answers are read but not all reviewed yet: not graded now, but counted, so the
+  // teacher is told instead of them being skipped silently.
+  let waiting = 0
   for (const [studentId, entry] of byStudent) {
-    if (derivedStatus(entry) !== 'corrected') continue
+    const status = derivedStatus(entry)
+    if (status === 'ocr_done') waiting += 1
+    if (status !== 'corrected') continue
     await putSubmissionStatus(assignmentId, studentId, 'grading_triggered')
     await triggerGrading({
       assignment_id: item.assignment_id,
@@ -415,5 +420,5 @@ export async function startGrading(body, caller) {
     values[':g'] = triggered ? 'teacher_reviewing' : 'ai_graded'
   }
   await wf.updateAssignment(assignmentId, { UpdateExpression: expression, ExpressionAttributeValues: values })
-  return { ok: true, triggered }
+  return { ok: true, triggered, waiting }
 }

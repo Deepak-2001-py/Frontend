@@ -9,9 +9,11 @@ export interface Draft {
   saving: boolean
   message: string
   messageKind: '' | 'saved' | 'error'
+  /** Saved as "I left this blank" (an empty answer that counts as reviewed). */
+  blank: boolean
 }
 
-const newDraft = (text: string, latex: boolean): Draft => ({ text, latex, saving: false, message: '', messageKind: '' })
+const newDraft = (text: string, latex: boolean, blank = false): Draft => ({ text, latex, saving: false, message: '', messageKind: '', blank })
 
 /**
  * Draft/save state for a list of OCR'd texts being corrected. `save` persists
@@ -20,20 +22,22 @@ const newDraft = (text: string, latex: boolean): Draft => ({ text, latex, saving
 export function useCorrectionDrafts<T>(opts: {
   getText: (item: T) => string
   getLatex: (item: T) => boolean
-  save: (item: T, draft: Draft) => Promise<string>
+  /** Answers only: the item was saved as "left blank". */
+  getBlank?: (item: T) => boolean
+  save: (item: T, draft: Draft, opts: { blank: boolean }) => Promise<string>
   emptyMessage: string
   savingMessage: string
 }) {
-  const { getText, getLatex, save, emptyMessage, savingMessage } = opts
+  const { getText, getLatex, getBlank, save, emptyMessage, savingMessage } = opts
   const [items, setItemsState] = useState<T[]>([])
   const [drafts, setDrafts] = useState<Draft[]>([])
 
   const setItems = useCallback(
     (list: T[]) => {
       setItemsState(list)
-      setDrafts(list.map((i) => newDraft(getText(i), getLatex(i))))
+      setDrafts(list.map((i) => newDraft(getText(i), getLatex(i), getBlank?.(i) ?? false)))
     },
-    [getText, getLatex],
+    [getText, getLatex, getBlank],
   )
 
   const updateDraft = useCallback(
@@ -41,18 +45,23 @@ export function useCorrectionDrafts<T>(opts: {
     [],
   )
 
-  /** Saves one card; `apply` updates the stored item after a successful save. */
-  async function saveOne(i: number, apply: (item: T, draft: Draft) => T): Promise<boolean> {
+  /**
+   * Saves one card; `apply` updates the stored item after a successful save. An empty text is saved
+   * only with { blank: true } (the student confirmed they left the question unanswered).
+   */
+  async function saveOne(i: number, apply: (item: T, draft: Draft) => T, { blank = false } = {}): Promise<boolean> {
     const draft = drafts[i]
-    if (!draft.text.trim()) {
+    const empty = !draft.text.trim()
+    if (empty && !blank) {
       updateDraft(i, { message: emptyMessage, messageKind: 'error' })
       return false
     }
+    const saved: Draft = { ...draft, text: empty ? '' : draft.text, blank: empty && blank }
     updateDraft(i, { saving: true, message: savingMessage, messageKind: '' })
     try {
-      const message = await save(items[i], draft)
-      setItemsState((list) => list.map((it, j) => (j === i ? apply(it, draft) : it)))
-      updateDraft(i, { saving: false, message, messageKind: 'saved' })
+      const message = await save(items[i], saved, { blank: saved.blank })
+      setItemsState((list) => list.map((it, j) => (j === i ? apply(it, saved) : it)))
+      updateDraft(i, { saving: false, message, messageKind: 'saved', blank: saved.blank, text: saved.text })
       return true
     } catch (err) {
       updateDraft(i, { saving: false, message: `Failed to save: ${(err as Error).message}`, messageKind: 'error' })
@@ -79,6 +88,8 @@ interface CardProps {
   stacked?: boolean
   /** The text has been edited since it was last saved / loaded. */
   edited?: boolean
+  /** Answers only: confirm an empty answer as "I left this blank". */
+  onConfirmBlank?: () => void
 }
 
 /** Keeps two scroll areas at the same relative position (top, middle, end). */
@@ -133,9 +144,10 @@ export function EditorCard({
   onSave,
   stacked = false,
   edited = false,
+  onConfirmBlank,
 }: CardProps) {
   const { write: writeRef, preview: previewRef, onWriteScroll, onPreviewScroll } = useScrollSync()
-  const statusText = edited ? 'Edited · not saved' : done ? `✓ ${doneLabel}` : 'Needs your review'
+  const statusText = edited ? 'Edited · not saved' : done && draft.blank ? '✓ Left blank' : done ? `✓ ${doneLabel}` : 'Needs your review'
   const statusClass = edited ? 'status-edited' : done ? 'status-corrected' : 'status-pending'
 
   const toggle = (
@@ -159,8 +171,26 @@ export function EditorCard({
     </div>
   )
 
+  const empty = !draft.text.trim()
   const hints = (
     <>
+      {onConfirmBlank && empty && (
+        <div className={`answer-blank-box${draft.blank && !edited ? ' confirmed' : ''}`} role="note">
+          {draft.blank && !edited ? (
+            <span>✓ You marked this question as left blank. Type an answer above if you did write one, then save.</span>
+          ) : (
+            <>
+              <span>
+                No answer was read for this question. If you wrote one, type it above. If you left it unanswered, confirm it so
+                your paper can be graded.
+              </span>
+              <button type="button" className="btn btn-secondary" disabled={draft.saving} onClick={onConfirmBlank}>
+                I left this blank
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {!draft.latex && looksLikeMath(draft.text) && (
         <p className="answer-math-hint">
           This text has formulas in it.{' '}

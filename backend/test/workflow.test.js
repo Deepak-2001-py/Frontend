@@ -147,6 +147,7 @@ for (const assignmentIndex of [false, true]) {
 
       ;[, res] = await call('t@x.edu', 'startGrading', { assignment_id: a.assignment_id })
       assert.equal(res.triggered, 1) // only S1 has confirmed answers
+      assert.equal(res.waiting, 1) // S2's answers are read but not all reviewed: counted, so the teacher is told
 
       let [, run] = await call('t@x.edu', 'getGradingRun', { assignment_id: a.assignment_id })
       assert.deepEqual(Object.fromEntries(run.submissions.map((s) => [s.student_id, s.status])), {

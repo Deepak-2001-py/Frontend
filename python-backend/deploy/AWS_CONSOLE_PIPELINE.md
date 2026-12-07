@@ -754,7 +754,8 @@ guard: a cut-off model reply is never used.
 **Lambda → Layers → `grader-python-common` → Create version** → upload
 `python-backend/dist/layer-gradeant-python-common.zip`, arm64, Python 3.13. Then **both**
 `Grader_jsonifier` and `Grader_hybrid` → **Layers → Edit** → `grader-python-common` the new version → Save.
-No function zip, environment or database change.
+No function zip, environment or database change. (Rebuilt 2026-12-08: the same new version also has
+the grader's blank-answer rule, an empty answer gets 0 marks without a model call. One upload covers both.)
 
 ### G3. Check
 - `Grader_jsonifier` → **Test** `{"Records": []}` → `{"batchItemFailures": []}`.

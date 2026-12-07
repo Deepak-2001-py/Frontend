@@ -212,6 +212,19 @@ def test_parse_marks():
             grading.parse_marks(bad, 5)
 
 
+def test_a_blank_answer_gets_zero_without_a_model_call():
+    """A confirmed-blank (or empty) answer: 0 marks and a plain note; the model is never asked."""
+    fake = FakeLLM(grade=lambda prompt: '{"marks_awarded": 5, "reasoning": "invented"}')
+    for answer in ('', '   \n ', None):
+        out = grading.evaluate({'question_number': 2, 'student_answer': answer, 'max_marks': 5, 'question': 'Q'}, fake)
+        assert out['marks'] == 0
+        assert out['reasoning'] == grading.NO_ANSWER_REASONING
+        assert out['feedback'] == grading.NO_ANSWER_FEEDBACK
+    assert fake.prompts == []
+    # A real answer still goes to the model.
+    assert grading.evaluate({'question_number': 1, 'student_answer': 'E = mc^2', 'max_marks': 5, 'question': 'Q'}, fake)['marks'] == 5
+
+
 def test_row_ids_are_stable_across_number_types():
     assert grading.row_id('A', 'Q', 'S', 1, None) == grading.row_id('A', 'Q', 'S', '1', '') == grading.row_id('A', 'Q', 'S', Decimal('1'), None)
     assert grading.row_id('A', 'Q', 'S', 2, 'a') != grading.row_id('A', 'Q', 'S', 2, 'b')

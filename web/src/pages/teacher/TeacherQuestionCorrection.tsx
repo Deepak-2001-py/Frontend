@@ -6,7 +6,7 @@ import { EditorCard, useCorrectionDrafts, type Draft } from '../../components/co
 import PageScope from '../../components/PageScope'
 import { useAlerts } from '../../hooks/useAlerts'
 import { apiCache } from '../../lib/apiCache'
-import { correctionRequest } from '../../lib/correction'
+import { correctionRequest, requireSaved } from '../../lib/correction'
 import '../../styles/themes/aesthetic.css'
 import '../../styles/themes/teacher-grade.css'
 import '../../styles/themes/teacher-correction.css'
@@ -50,12 +50,13 @@ export default function TeacherQuestionCorrection() {
     emptyMessage: "Question text can't be empty.",
     savingMessage: 'Saving to whole class…',
     save: async (q, d) => {
-      const data = await correctionRequest<{ updated_questions?: { records_updated?: number }[] }>({
+      // A partly refused reply (207) is a failure for this question: show the server's reason, not "Saved".
+      const data = requireSaved(await correctionRequest<{ success?: boolean; errors?: string[]; updated_questions?: { records_updated?: number }[] }>({
         operation: 'submitQuestionCorrections',
         qp_id: loaded?.qpId,
         assignment_id: loaded?.assignmentId,
         corrections: [{ question_number: q.question_number, subpart: q.subpart, corrected_question: d.text, is_latex: d.latex }],
-      })
+      }))
       apiCache.clearPrefix('questionCorrection:')
       return `Saved — updated ${data?.updated_questions?.[0]?.records_updated ?? 0} student record(s).`
     },

@@ -627,8 +627,13 @@ def start_grading(body, caller):
         raise ApiError(409, 'Approve the rubric before grading starts.')
     by_student = _grading_rows(item)
     triggered = 0
+    # Read but not all reviewed: not graded now, but counted so the teacher is told (same as Node).
+    waiting = 0
     for student_id, entry in by_student.items():
-        if _derived_status(entry) != 'corrected':
+        status = _derived_status(entry)
+        if status == 'ocr_done':
+            waiting += 1
+        if status != 'corrected':
             continue
         _put_submission_status(assignment_id, student_id, 'grading_triggered')
         _trigger_grading(item, student_id)
@@ -640,7 +645,7 @@ def start_grading(body, caller):
         expr += ', grades_status = :g'
         values[':g'] = 'teacher_reviewing' if triggered else 'ai_graded'
     assignments_table.update_item(Key={'assignment_id': assignment_id}, UpdateExpression=expr, ExpressionAttributeValues=values)
-    return {'ok': True, 'triggered': triggered}
+    return {'ok': True, 'triggered': triggered, 'waiting': waiting}
 
 
 def _trigger_grading(assignment, student_id):

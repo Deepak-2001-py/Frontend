@@ -8,7 +8,7 @@ import QuestionScroller from '../../components/correction/QuestionScroller'
 import PageScope from '../../components/PageScope'
 import { useAlerts } from '../../hooks/useAlerts'
 import { apiCache } from '../../lib/apiCache'
-import { correctionRequest } from '../../lib/correction'
+import { correctionRequest, requireSaved } from '../../lib/correction'
 import '../../styles/themes/aesthetic.css'
 import '../../styles/pages/student-answer-correction.css'
 import { looksLikeMath } from '../../lib/mathText'
@@ -20,6 +20,8 @@ interface Answer {
   question?: string
   student_answer?: string
   is_latex?: boolean
+  /** Saved as "I left this blank". */
+  blank?: boolean
   max_marks?: number | string
   status?: string
 }
@@ -30,16 +32,16 @@ const getText = (a: Answer) => a.student_answer ?? ''
 const isEdited = (a: Answer, d: Draft | undefined) => !!d && d.text !== getText(a)
 
 const getLatex = (a: Answer) => !!a.is_latex || looksLikeMath(a.student_answer ?? '')
+const getBlank = (a: Answer) => a.blank === true
 
-async function saveAnswer(a: Answer, d: Draft): Promise<string> {
-  await correctionRequest({
-    operation: 'submitAnswerCorrections',
-    corrections: [
-      { evaluation_id: a.evaluation_id, question_number: a.question_number, corrected_answer: d.text, is_latex: d.latex },
-    ],
-  })
+async function saveAnswer(a: Answer, d: Draft, { blank }: { blank: boolean }): Promise<string> {
+  const correction = blank
+    ? { evaluation_id: a.evaluation_id, question_number: a.question_number, corrected_answer: '', blank: true }
+    : { evaluation_id: a.evaluation_id, question_number: a.question_number, corrected_answer: d.text, is_latex: d.latex }
+  // A partly refused reply (207) is a failure for this answer: show the server's reason, not "Saved".
+  requireSaved(await correctionRequest<{ success?: boolean; errors?: string[] }>({ operation: 'submitAnswerCorrections', corrections: [correction] }))
   apiCache.clearPrefix('answerCorrection:')
-  return 'Saved.'
+  return blank ? 'Saved as left blank.' : 'Saved.'
 }
 
 /**
@@ -61,11 +63,12 @@ export default function StudentAnswerCorrection() {
   const { items: answers, drafts, setItems, updateDraft, saveOne } = useCorrectionDrafts<Answer>({
     getText,
     getLatex,
+    getBlank,
     save: saveAnswer,
     emptyMessage: "Answer can't be empty.",
     savingMessage: 'Saving…',
   })
-  const markCorrected = (a: Answer, d: Draft): Answer => ({ ...a, student_answer: d.text, is_latex: d.latex, status: 'corrected' })
+  const markCorrected = (a: Answer, d: Draft): Answer => ({ ...a, student_answer: d.text, is_latex: d.latex, blank: d.blank, status: 'corrected' })
 
   async function runLoad(aId: string, qp: string, force = false) {
     const studentId = session?.userId
@@ -129,8 +132,23 @@ export default function StudentAnswerCorrection() {
     setSavingAll(true)
     try {
       let ok = 0
-      for (let i = 0; i < answers.length; i++) if (await saveOne(i, markCorrected)) ok++
-      show(`Saved ${ok} of ${answers.length} answer(s).`, ok === answers.length ? 'success' : 'warning')
+      const blanks: string[] = []
+      for (let i = 0; i < answers.length; i++) {
+        // An empty answer is never saved by "Save all": the student confirms it with "I left this blank".
+        if (!drafts[i].text.trim() && !(answers[i].status === 'corrected' && drafts[i].blank)) {
+          blanks.push(`Q${answers[i].question_number}${answers[i].subpart ?? ''}`)
+          continue
+        }
+        if (answers[i].status === 'corrected' && drafts[i].blank) {
+          ok++
+          continue
+        }
+        if (await saveOne(i, markCorrected)) ok++
+      }
+      const blankNote = blanks.length
+        ? ` ${blanks.join(', ')} ${blanks.length === 1 ? 'has' : 'have'} no answer: type it, or press "I left this blank" on ${blanks.length === 1 ? 'it' : 'each'}.`
+        : ''
+      show(`Saved ${ok} of ${answers.length} answer(s).${blankNote}`, ok === answers.length ? 'success' : 'warning')
     } finally {
       setSavingAll(false)
     }
@@ -242,6 +260,7 @@ export default function StudentAnswerCorrection() {
                               draft={drafts[i]}
                               onChange={(patch) => updateDraft(i, patch)}
                               onSave={() => void saveOne(i, markCorrected)}
+                              onConfirmBlank={() => void saveOne(i, markCorrected, { blank: true })}
                             />
                           )
                         }}
