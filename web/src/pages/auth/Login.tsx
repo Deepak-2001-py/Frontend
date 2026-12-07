@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { API, API_BASE_URL, ROLES, type RoleName } from '../../config'
-import { apiRequest, isRouteMissing } from '../../lib/api'
+import { ApiError, apiRequest, isRouteMissing } from '../../lib/api'
 import { changePasswordPath, safeReturnTo, type UserRole } from '../../lib/session'
 import { AuthShell, LoginPreview, Notice, PasswordInput, RoleSwitch } from './AuthLayout'
 
@@ -63,6 +63,14 @@ export default function Login() {
       const target = data.must_change_password === true ? changePasswordPath(role) : safeReturnTo(params.get('returnTo'), role)
       redirectTimer.current = window.setTimeout(() => navigate(target, { replace: true }), 700)
     } catch (err) {
+      // The right password with the wrong role picked: the server says which role the account has.
+      const accountRole = err instanceof ApiError ? err.data?.accountRole : undefined
+      const match = ROLES.find((r) => r.name === accountRole)
+      if (match) {
+        setUserType(match.name)
+        setMessage({ text: `This is ${/^[aeiou]/i.test(match.label) ? 'an' : 'a'} ${match.label.toLowerCase()} account. We switched to ${match.label} — press Log in again.`, tone: 'error' })
+        return
+      }
       const text = err instanceof Error ? err.message : ''
       const label = (ROLES.find((r) => r.name === userType)?.label ?? userType).toLowerCase()
       const article = /^[aeiou]/.test(label) ? 'an' : 'a'

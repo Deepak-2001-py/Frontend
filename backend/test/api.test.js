@@ -82,6 +82,39 @@ describe('auth and password resets', () => {
     assert.equal((await login('t@x.edu', 'wrong'))[0], 401)
   })
 
+  test('wrong role: only the right password reveals the account role; everything else stays generic', async () => {
+    // Right password, wrong role → which role to pick (the login page switches to it).
+    let [status, body] = await login('t@x.edu', 'Password123!', 'student')
+    assert.equal(status, 401)
+    assert.deepEqual(body, { message: 'This is a teacher account.', accountRole: 'teacher' })
+    ;[status, body] = await login('admin@x.edu', 'Password123!', 'teacher')
+    assert.deepEqual(body, { message: 'This is an admin account.', accountRole: 'admin' })
+    // Wrong password with a wrong role, or no such account → the same generic answer, no role.
+    for (const [email, pw, role] of [['t@x.edu', 'Nope12345', 'student'], ['t@x.edu', 'Nope12345', 'teacher'], ['who@x.edu', 'Password123!', 'student']]) {
+      ;[status, body] = await login(email, pw, role)
+      assert.equal(status, 401)
+      assert.deepEqual(body, { message: 'Invalid credentials' })
+    }
+  })
+
+  test('login failures are logged with a reason and a masked email, never the password', async () => {
+    const { maskEmail } = await import('../src/services/auth.service.js')
+    assert.equal(maskEmail('teacher@school.edu'), 't***@school.edu')
+    assert.equal(maskEmail('x'), 'x***')
+    assert.equal(maskEmail(''), '')
+    const lines = []
+    const original = console.log
+    console.log = (line) => lines.push(String(line))
+    try {
+      await login('t@x.edu', 'SecretWrong99', 'teacher')
+    } finally {
+      console.log = original
+    }
+    const logged = lines.find((l) => l.includes('login rejected'))
+    assert.ok(logged && logged.includes('wrong password'), lines.join('\n'))
+    assert.ok(!logged.includes('SecretWrong99'))
+  })
+
   test('forgot password → admin issues temp password → user logs in and must change it', async () => {
     const generic = 'If that account exists, your password reset request has been sent to the administrator.'
     assert.deepEqual((await post('/auth/forgot-password', { email: 'a@x.edu' }))[1], { message: generic })

@@ -154,6 +154,7 @@ These are listed by the parity check below. Everything else matches.
 6. **Queries and scans follow pagination,** so results over DynamoDB's 1 MB page are complete. `get_grades.py`, `correct_questions_answer.py` and `lambda_admin.py` read only the first page.
 7. **AI rubric drafting can't get stuck.** If Gemini rejects the JSON schema (400), the request is retried with the schema in the prompt. If drafting fails anyway, the teacher gets the question-based rubric instead of "Drafting rubric…" forever.
 8. **CORS uses an allowlist** (`CORS_ALLOWED_ORIGINS`) instead of `*`, or echoing any origin as `/admin` did.
+9. **Login says which role to pick, but only after the right password** (2026-12-08). The password is checked before the role; the right password with the wrong role answers 401 `{"message": "This is a teacher account.", "accountRole": "teacher"}` and the login page switches to that role. A wrong password or an unknown email still gets `Invalid credentials`. Every rejected login is logged with its reason and a masked email (`t***@x.edu`), never the password. `python-backend/functions/auth.py` does the same.
 
 ### Security notes on behaviour that was kept as-is
 

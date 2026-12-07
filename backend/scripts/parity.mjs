@@ -31,6 +31,8 @@ const KNOWN_DIFFERENCES = {
   'admin.firstLogin.again': PY_RESERVED_WORD_BUG,
   'admin.session.profile': `${PY_RESERVED_WORD_BUG} (so Python never issued the session token used here)`,
   'admin.session.tampered': `${PY_RESERVED_WORD_BUG} (so Python never issued the session token used here)`,
+  'auth.login.wrongRole':
+    'The right password with the wrong role picked says which role the account has (the password is checked first; everything else is still "Invalid credentials")',
 }
 
 Object.assign(process.env, {

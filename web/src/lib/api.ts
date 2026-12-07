@@ -4,9 +4,12 @@ import { clearSession, getToken } from './session'
 
 export class ApiError extends Error {
   readonly status: number
-  constructor(message: string, status: number) {
+  /** The error reply's JSON body, when there was one (e.g. login's accountRole). */
+  readonly data: Record<string, unknown> | null
+  constructor(message: string, status: number, data: Record<string, unknown> | null = null) {
     super(message)
     this.status = status
+    this.data = data
   }
 }
 
@@ -89,7 +92,11 @@ export async function apiRequest<T = unknown>(path: string, opts: RequestOptions
     // Every 401 on an authenticated call means the token is expired or invalid
     // (login's own 401 is sent without one), so end the session cleanly.
     if (response.status === 401 && headers.Authorization) handleExpiredSession()
-    throw new ApiError(payload?.message || payload?.error || `Request failed (${response.status})`, response.status)
+    throw new ApiError(
+      payload?.message || payload?.error || `Request failed (${response.status})`,
+      response.status,
+      payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null,
+    )
   }
   return opts.raw ? (data as T) : unwrapLambda<T>(data)
 }

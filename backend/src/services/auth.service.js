@@ -43,6 +43,14 @@ async function authenticatedUser(token) {
  * accounts stored with capitals keep working, then lowercased, so
  * "Teacher@School.edu" or a trailing space from autofill still finds the account.
  */
+/** "teacher@school.edu" → "t***@school.edu": enough to tell accounts apart in a log, not to read them. */
+export function maskEmail(email) {
+  const text = String(email ?? '').trim()
+  const at = text.lastIndexOf('@')
+  if (at < 1) return text ? `${text[0]}***` : ''
+  return `${text[0]}***${text.slice(at)}`
+}
+
 async function findUserByTypedEmail(email) {
   const typed = String(email ?? '').trim()
   if (!typed) return null
@@ -96,17 +104,29 @@ export async function login(body) {
   const userRole = field(body, 'userType')
   const typedEmail = field(body, 'email')
   const user = await findUserByTypedEmail(typedEmail)
-  // The reply is always "Invalid credentials" (no account probing); in
-  // development the API log also says which check failed. Never the password.
+  // The reply is "Invalid credentials" (no account probing). The API log says which check failed, in
+  // every mode, so live failures can be diagnosed: the email masked outside development, never the password.
   const reject = (reason) => {
-    if (config.mode === 'development') {
-      console.log(JSON.stringify({ level: 'warn', msg: `login rejected: ${reason}`, email: String(typedEmail), role: userRole }))
-    }
+    const email = config.mode === 'development' ? String(typedEmail) : maskEmail(typedEmail)
+    console.log(JSON.stringify({ level: 'warn', msg: `login rejected: ${reason}`, email, role: userRole }))
     return unauthorized('Invalid credentials')
   }
-  if (!user) throw reject('no account with this email (the local in-memory DB is reset whenever the API restarts)')
-  if (userRole !== field(user, 'userRole')) throw reject(`role mismatch: account is "${user.userRole}", login page sent "${userRole}"`)
+  if (!user) {
+    throw reject(
+      config.mode === 'development'
+        ? 'no account with this email (the local in-memory DB is reset whenever the API restarts)'
+        : 'no account with this email',
+    )
+  }
+  // The password first: only someone who knows it learns which role the account has.
   if (!(await verifyLoginPassword(field(user, 'password'), password))) throw reject('wrong password')
+  const accountRole = field(user, 'userRole')
+  if (userRole !== accountRole) {
+    reject(`role mismatch: account is "${accountRole}", login page sent "${userRole}"`)
+    const label = roleLabel(accountRole).toLowerCase()
+    const message = `This is ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label} account.`
+    throw new HttpError(401, message, { body: { message, accountRole } })
+  }
   // Checked after the password so the message can't be used to probe which accounts exist.
   if (user.status === 'suspended') throw new HttpError(403, 'This account is suspended. Contact your administrator.')
 

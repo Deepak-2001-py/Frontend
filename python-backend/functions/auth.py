@@ -255,17 +255,8 @@ def login(event):
         user = response['Item']
         print(f"User {email} found in database")
         
-        # Verify Role
-        print("Verifying Role")
-        Role = user['userRole']
-        if userRole!=Role:
-            print(f"Login failed - Invalid Role for user {email}")
-            return {
-                'statusCode': 401,
-                'body': json.dumps({'message': 'Invalid credentials'})
-            }
-            print(f"Role verified for user {email}")
-        # Verify password
+        # Verify password first: only someone who knows it learns which role the account has
+        # (same order and replies as backend/src/services/auth.service.js).
         print("Verifying password")
         stored_password = base64.b64decode(user['password'])
         if not verify_password(stored_password, password):
@@ -273,6 +264,16 @@ def login(event):
             return {
                 'statusCode': 401,
                 'body': json.dumps({'message': 'Invalid credentials'})
+            }
+        # Verify Role: the right password with the wrong role picked → say which role to pick.
+        Role = user['userRole']
+        if userRole != Role:
+            print(f"Login failed - Invalid Role for user {email}")
+            label = role_label(Role).lower()
+            message = f"This is {'an' if label[:1] in 'aeiou' else 'a'} {label} account."
+            return {
+                'statusCode': 401,
+                'body': json.dumps({'message': message, 'accountRole': Role})
             }
 
         # An admin suspended (or deleted) this account in the admin console.
