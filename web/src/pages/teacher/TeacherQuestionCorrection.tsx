@@ -11,6 +11,7 @@ import '../../styles/themes/aesthetic.css'
 import '../../styles/themes/teacher-grade.css'
 import '../../styles/themes/teacher-correction.css'
 import '../../styles/pages/teacher-question-correction.css'
+import { looksLikeMath } from '../../lib/mathText'
 
 interface Question {
   question_number: string | number
@@ -23,7 +24,7 @@ interface Question {
 
 const LAST_QUERY_KEY = 'lastQuery:questionCorrection'
 const getText = (q: Question) => q.question ?? ''
-const getLatex = (q: Question) => !!q.is_latex
+const getLatex = (q: Question) => !!q.is_latex || looksLikeMath(q.question ?? '')
 const markReviewed = (q: Question, d: Draft): Question => ({ ...q, question: d.text, is_latex: d.latex, question_reviewed: true })
 
 /**

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import MathPreview from '../MathPreview'
+import { looksLikeMath, unbalancedMath } from '../../lib/mathText'
 
 /** Per-card editing state. */
 export interface Draft {
@@ -91,7 +92,12 @@ export function EditorCard({ label, done, doneLabel, maxMarks, question, editorL
           Max marks: <span className="marks-display">{String(maxMarks || 0)}</span>
         </span>
       </div>
-      {question !== undefined && <p className="question-text">{question}</p>}
+      {question !== undefined &&
+        (looksLikeMath(question) ? (
+          <MathPreview className="question-text" text={question} latex />
+        ) : (
+          <p className="question-text">{question}</p>
+        ))}
 
       <div className="answer-mode-toggle" role="tablist">
         <button type="button" className={`answer-mode-btn${draft.latex ? '' : ' active'}`} onClick={() => onChange({ latex: false })}>
@@ -117,6 +123,21 @@ export function EditorCard({ label, done, doneLabel, maxMarks, question, editorL
           <MathPreview className="answer-preview-pane" text={draft.text} latex={draft.latex} />
         </div>
       </div>
+
+      {!draft.latex && looksLikeMath(draft.text) && (
+        <p className="answer-math-hint">
+          This text has formulas in it.{' '}
+          <button type="button" className="link-btn" onClick={() => onChange({ latex: true })}>
+            Show it as LaTeX
+          </button>
+        </p>
+      )}
+      {draft.latex && unbalancedMath(draft.text) && (
+        <p className="answer-math-hint warn">
+          A formula looks cut off: a <code>$</code> or <code>$$</code> has no partner, so part of it shows as raw text.
+          Add the missing sign, or remove the extra one.
+        </p>
+      )}
 
       <div className="answer-editor-actions">
         <span className={`answer-save-status${draft.messageKind ? ` ${draft.messageKind}` : ''}`}>{draft.message}</span>

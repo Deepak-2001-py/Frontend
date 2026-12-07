@@ -192,3 +192,15 @@
 .answer-save-status.error {
     color: var(--color-danger);
 }
+
+/* Answer preview: Markdown-lite + MathJax (components/MathPreview.tsx). */
+.answer-preview-pane { line-height: 1.7; }
+.answer-preview-pane .mp-bullet { display: inline-block; width: 1.2em; color: var(--text-muted); }
+.answer-preview-pane mjx-container { font-size: 108%; }
+.answer-preview-pane mjx-container[display="true"] { margin: 0.4em 0 !important; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.question-text mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; }
+div.question-text { white-space: pre-wrap; }
+.answer-math-hint { margin: var(--space-2) 0 0; font-size: var(--text-xs); color: var(--text-muted); }
+.answer-math-hint.warn { color: var(--amber-700, #b45309); }
+.answer-math-hint code { font-size: 0.95em; }
+.answer-math-hint .link-btn { background: none; border: 0; padding: 0; color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }

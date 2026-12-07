@@ -10,6 +10,7 @@ import { apiCache } from '../../lib/apiCache'
 import { correctionRequest } from '../../lib/correction'
 import '../../styles/themes/aesthetic.css'
 import '../../styles/pages/student-answer-correction.css'
+import { looksLikeMath } from '../../lib/mathText'
 
 interface Answer {
   evaluation_id: string
@@ -24,7 +25,7 @@ interface Answer {
 
 const LAST_QUERY_KEY = 'lastQuery:answerCorrection'
 const getText = (a: Answer) => a.student_answer ?? ''
-const getLatex = (a: Answer) => !!a.is_latex
+const getLatex = (a: Answer) => !!a.is_latex || looksLikeMath(a.student_answer ?? '')
 
 async function saveAnswer(a: Answer, d: Draft): Promise<string> {
   await correctionRequest({

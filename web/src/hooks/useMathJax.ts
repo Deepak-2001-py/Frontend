@@ -39,15 +39,16 @@ function loadMathJax(): Promise<void> {
   return loading
 }
 
-/** Typesets math inside `el`, loading MathJax on first use. Best-effort: failures leave raw TeX. */
-export async function typeset(el: HTMLElement): Promise<void> {
+/** Typesets math inside `el` (or each of several elements), loading MathJax on first use. Best-effort: failures leave raw TeX. */
+export async function typeset(el: HTMLElement | HTMLElement[]): Promise<void> {
   try {
     await loadMathJax()
     const mj = window.MathJax
-    if (!mj || !el.isConnected) return
-    mj.typesetClear?.([el])
-    if (mj.typesetPromise) await mj.typesetPromise([el])
-    else mj.typeset?.([el])
+    const els = (Array.isArray(el) ? el : [el]).filter((e) => e.isConnected)
+    if (!mj || els.length === 0) return
+    mj.typesetClear?.(els)
+    if (mj.typesetPromise) await mj.typesetPromise(els)
+    else mj.typeset?.(els)
   } catch {
     /* math stays as raw TeX */
   }
