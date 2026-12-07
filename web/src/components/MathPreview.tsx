@@ -6,7 +6,16 @@ import { toRichParts } from '../lib/mathText'
 function render(el: HTMLElement, text: string, latex: boolean): HTMLElement[] {
   el.replaceChildren()
   const spans: HTMLElement[] = []
+  let afterDisplay = false
   for (const part of toRichParts(text)) {
+    // A display formula is already its own block: drop the one line break typed right after it.
+    if (afterDisplay && part.kind === 'text' && part.text.startsWith('\n')) {
+      afterDisplay = false
+      const rest = part.text.slice(1)
+      if (rest) el.append(document.createTextNode(rest))
+      continue
+    }
+    afterDisplay = part.kind === 'math' && latex && /^(\$\$|\\\[)/.test(part.text)
     if (part.kind === 'bullet') {
       const b = document.createElement('span')
       b.className = 'mp-bullet'

@@ -39,11 +39,14 @@ export function looksLikeMath(text: string): boolean {
  * half (often where an answer was split from the next one), so MathJax shows that part as raw TeX.
  */
 export function unbalancedMath(text: string): boolean {
-  const rest = splitMath(text)
+  const segments = splitMath(text)
+  const rest = segments
     .filter((s) => !s.math)
     .map((s) => s.text)
     .join('')
-  return /(?<!\\)\$|\\\[|\\\]|\\\(|\\\)/.test(rest)
+  if (/(?<!\\)\$|\\\[|\\\]|\\\(|\\\)/.test(rest)) return true
+  // A complete $…$ / $$…$$ whose { } don't pair up ("\boxed{200$$") is cut too.
+  return segments.some((s) => s.math && balanceBraces(s.text) !== s.text)
 }
 
 const BULLET = /^(\s*)[*\-•]\s+/

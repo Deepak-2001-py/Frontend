@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState, type UIEvent } from 'react'
 import MathPreview from '../MathPreview'
 import { looksLikeMath, unbalancedMath } from '../../lib/mathText'
 
@@ -75,38 +75,185 @@ interface CardProps {
   draft: Draft
   onChange: (patch: Partial<Draft>) => void
   onSave: () => void
+  /** Write box on top, preview under it, same size, each scrolling on its own (in step). */
+  stacked?: boolean
+  /** The text has been edited since it was last saved / loaded. */
+  edited?: boolean
+}
+
+/** Keeps two scroll areas at the same relative position (top, middle, end). */
+function useScrollSync() {
+  const write = useRef<HTMLTextAreaElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
+  const lead = useRef<'write' | 'preview' | null>(null)
+  const release = useRef<number | undefined>(undefined)
+
+  function follow(from: HTMLElement, to: HTMLElement | null, who: 'write' | 'preview') {
+    if (!to || (lead.current && lead.current !== who)) return
+    lead.current = who
+    const range = from.scrollHeight - from.clientHeight
+    to.scrollTop = range > 0 ? (from.scrollTop / range) * (to.scrollHeight - to.clientHeight) : 0
+    window.clearTimeout(release.current)
+    release.current = window.setTimeout(() => (lead.current = null), 80)
+  }
+  return {
+    write,
+    preview,
+    onWriteScroll: (e: UIEvent<HTMLTextAreaElement>) => follow(e.currentTarget, preview.current, 'write'),
+    onPreviewScroll: (e: UIEvent<HTMLDivElement>) => follow(e.currentTarget, write.current, 'preview'),
+  }
+}
+
+function QuestionText({ question, stacked }: { question: string; stacked: boolean }) {
+  const body = looksLikeMath(question) ? (
+    <MathPreview className="question-text" text={question} latex />
+  ) : (
+    <p className="question-text">{question}</p>
+  )
+  if (!stacked) return body
+  return (
+    <div className="answer-question-box" tabIndex={0} aria-label="Question">
+      <span className="answer-pane-label">Question</span>
+      {body}
+    </div>
+  )
 }
 
 /** Plain/LaTeX editor with live preview — one OCR'd answer or question. */
-export function EditorCard({ label, done, doneLabel, maxMarks, question, editorLabel, saveLabel, draft, onChange, onSave }: CardProps) {
+export function EditorCard({
+  label,
+  done,
+  doneLabel,
+  maxMarks,
+  question,
+  editorLabel,
+  saveLabel,
+  draft,
+  onChange,
+  onSave,
+  stacked = false,
+  edited = false,
+}: CardProps) {
+  const { write: writeRef, preview: previewRef, onWriteScroll, onPreviewScroll } = useScrollSync()
+  const statusText = edited ? 'Edited · not saved' : done ? `✓ ${doneLabel}` : 'Needs your review'
+  const statusClass = edited ? 'status-edited' : done ? 'status-corrected' : 'status-pending'
+
+  const toggle = (
+    <div className="answer-mode-toggle" role="group" aria-label="How to show this answer">
+      <button
+        type="button"
+        aria-pressed={!draft.latex}
+        className={`answer-mode-btn${draft.latex ? '' : ' active'}`}
+        onClick={() => onChange({ latex: false })}
+      >
+        Plain text
+      </button>
+      <button
+        type="button"
+        aria-pressed={draft.latex}
+        className={`answer-mode-btn${draft.latex ? ' active' : ''}`}
+        onClick={() => onChange({ latex: true })}
+      >
+        LaTeX
+      </button>
+    </div>
+  )
+
+  const hints = (
+    <>
+      {!draft.latex && looksLikeMath(draft.text) && (
+        <p className="answer-math-hint">
+          This text has formulas in it.{' '}
+          <button type="button" className="link-btn" onClick={() => onChange({ latex: true })}>
+            Show it as LaTeX
+          </button>
+        </p>
+      )}
+      {draft.latex && unbalancedMath(draft.text) && (
+        <p className="answer-math-hint warn">
+          A formula looks cut off: a <code>$</code>, <code>$$</code> or <code>{'{'}</code> has no partner. The preview closes it
+          for you, but please fix the text before saving.
+        </p>
+      )}
+    </>
+  )
+
+  const actions = (
+    <div className="answer-editor-actions">
+      <span className={`answer-save-status${draft.messageKind ? ` ${draft.messageKind}` : ''}`} role="status">
+        {draft.message}
+      </span>
+      <button type="button" className="btn btn-secondary save-one-btn" disabled={draft.saving} onClick={onSave}>
+        <i className="fas fa-floppy-disk" /> {saveLabel}
+      </button>
+    </div>
+  )
+
+  if (stacked) {
+    return (
+      <div className="question-item answer-editor-card answer-card-stacked">
+        <div className="answer-card-head">
+          <div className="answer-card-title">
+            <h3>{label}</h3>
+            <span className="answer-card-marks">{String(maxMarks || 0)} marks</span>
+          </div>
+          <div className="answer-card-tools">
+            <span className={`answer-status-tag ${statusClass}`}>{statusText}</span>
+            {toggle}
+          </div>
+        </div>
+
+        <div className={`answer-split${question === undefined ? ' no-question' : ''}`}>
+          {question !== undefined && <QuestionText question={question} stacked />}
+
+          <div className="answer-stack" role="group" aria-label="Answer">
+            <div className="answer-pane">
+              <span className="answer-pane-label">{editorLabel}</span>
+              <textarea
+                ref={writeRef}
+                className="answer-textarea answer-pane-body"
+                spellCheck={false}
+                aria-label={`${editorLabel} for ${label}`}
+                value={draft.text}
+                onScroll={onWriteScroll}
+                onChange={(e) => onChange({ text: e.target.value })}
+              />
+            </div>
+            <div className="answer-pane">
+              <span className="answer-pane-label">Preview</span>
+              <div
+                ref={previewRef}
+                className="answer-preview-pane answer-pane-body"
+                tabIndex={0}
+                aria-label={`Preview of ${label}`}
+                onScroll={onPreviewScroll}
+              >
+                <MathPreview text={draft.text} latex={draft.latex} />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {hints}
+        {actions}
+      </div>
+    )
+  }
+
   return (
     <div className="question-item answer-editor-card">
       <div className="question-header">
         <h3>{label}</h3>
-        <span className={`answer-status-tag ${done ? 'status-corrected' : 'status-pending'}`}>
-          {done ? `✓ ${doneLabel}` : 'Needs your review'}
-        </span>
+        <span className={`answer-status-tag ${statusClass}`}>{statusText}</span>
       </div>
       <div className="question-meta">
         <span className="marks">
           Max marks: <span className="marks-display">{String(maxMarks || 0)}</span>
         </span>
       </div>
-      {question !== undefined &&
-        (looksLikeMath(question) ? (
-          <MathPreview className="question-text" text={question} latex />
-        ) : (
-          <p className="question-text">{question}</p>
-        ))}
+      {question !== undefined && <QuestionText question={question} stacked={false} />}
 
-      <div className="answer-mode-toggle" role="tablist">
-        <button type="button" className={`answer-mode-btn${draft.latex ? '' : ' active'}`} onClick={() => onChange({ latex: false })}>
-          Plain text
-        </button>
-        <button type="button" className={`answer-mode-btn${draft.latex ? ' active' : ''}`} onClick={() => onChange({ latex: true })}>
-          LaTeX
-        </button>
-      </div>
+      {toggle}
 
       <div className="answer-editor-grid">
         <div className="answer-editor-col">
@@ -124,27 +271,8 @@ export function EditorCard({ label, done, doneLabel, maxMarks, question, editorL
         </div>
       </div>
 
-      {!draft.latex && looksLikeMath(draft.text) && (
-        <p className="answer-math-hint">
-          This text has formulas in it.{' '}
-          <button type="button" className="link-btn" onClick={() => onChange({ latex: true })}>
-            Show it as LaTeX
-          </button>
-        </p>
-      )}
-      {draft.latex && unbalancedMath(draft.text) && (
-        <p className="answer-math-hint warn">
-          A formula looks cut off: a <code>$</code> or <code>$$</code> has no partner, so part of it shows as raw text.
-          Add the missing sign, or remove the extra one.
-        </p>
-      )}
-
-      <div className="answer-editor-actions">
-        <span className={`answer-save-status${draft.messageKind ? ` ${draft.messageKind}` : ''}`}>{draft.message}</span>
-        <button type="button" className="btn btn-secondary save-one-btn" disabled={draft.saving} onClick={onSave}>
-          <i className="fas fa-floppy-disk" /> {saveLabel}
-        </button>
-      </div>
+      {hints}
+      {actions}
     </div>
   )
 }

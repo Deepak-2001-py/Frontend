@@ -4,6 +4,7 @@ import { useAuth } from '../../auth/AuthContext'
 import AlertStack from '../../components/AlertStack'
 import AppShell from '../../components/AppShell'
 import { EditorCard, useCorrectionDrafts, type Draft } from '../../components/correction/CorrectionEditor'
+import QuestionScroller from '../../components/correction/QuestionScroller'
 import PageScope from '../../components/PageScope'
 import { useAlerts } from '../../hooks/useAlerts'
 import { apiCache } from '../../lib/apiCache'
@@ -25,6 +26,9 @@ interface Answer {
 
 const LAST_QUERY_KEY = 'lastQuery:answerCorrection'
 const getText = (a: Answer) => a.student_answer ?? ''
+/** The text differs from what was loaded or last saved. */
+const isEdited = (a: Answer, d: Draft | undefined) => !!d && d.text !== getText(a)
+
 const getLatex = (a: Answer) => !!a.is_latex || looksLikeMath(a.student_answer ?? '')
 
 async function saveAnswer(a: Answer, d: Draft): Promise<string> {
@@ -219,23 +223,29 @@ export default function StudentAnswerCorrection() {
                         </span>
                       </div>
 
-                      <div className="answers-list">
-                        {answers.map((a, i) => (
-                          <EditorCard
-                            key={`${a.evaluation_id}-${i}`}
-                            label={`Q${a.question_number}${a.subpart ?? ''}`}
-                            done={a.status === 'corrected'}
-                            doneLabel="Corrected"
-                            maxMarks={a.max_marks}
-                            question={a.question || 'Question text not available yet'}
-                            editorLabel="Your answer"
-                            saveLabel="Save this answer"
-                            draft={drafts[i]}
-                            onChange={(patch) => updateDraft(i, patch)}
-                            onSave={() => void saveOne(i, markCorrected)}
-                          />
-                        ))}
-                      </div>
+                      <QuestionScroller
+                        labels={answers.map((a) => `Q${a.question_number}${a.subpart ?? ''}`)}
+                        states={answers.map((a, i) => (isEdited(a, drafts[i]) ? 'edited' : a.status === 'corrected' ? 'saved' : 'todo'))}
+                        renderItem={(i) => {
+                          const a = answers[i]
+                          return (
+                            <EditorCard
+                              stacked
+                              label={`Q${a.question_number}${a.subpart ?? ''}`}
+                              done={a.status === 'corrected'}
+                              edited={isEdited(a, drafts[i])}
+                              doneLabel="Corrected"
+                              maxMarks={a.max_marks}
+                              question={a.question || 'Question text not available yet'}
+                              editorLabel="Your answer"
+                              saveLabel="Save this answer"
+                              draft={drafts[i]}
+                              onChange={(patch) => updateDraft(i, patch)}
+                              onSave={() => void saveOne(i, markCorrected)}
+                            />
+                          )
+                        }}
+                      />
 
                       <div className="finalize-panel">
                         <div className="finalize-summary">

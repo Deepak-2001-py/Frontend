@@ -202,3 +202,224 @@ div.question-text { white-space: pre-wrap; }
 .answer-math-hint.warn { color: var(--amber-700, #b45309); }
 .answer-math-hint code { font-size: 0.95em; }
 .answer-math-hint .link-btn { background: none; border: 0; padding: 0; color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+
+/* =================================================================
+ * Review workspace (components/correction/QuestionScroller.tsx +
+ * EditorCard stacked): one question per scroll stop; inside it the
+ * question, then the write box above a same-size preview.
+ * ================================================================= */
+.qs { display: flex; flex-direction: column; gap: var(--space-3); }
+
+.qs-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    background: var(--surface-card, #fff);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-full);
+}
+.qs-chips {
+    flex: 1;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding: 2px;
+}
+.qs-chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: inherit;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    font-family: var(--font-mono);
+    padding: 5px 12px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-page);
+    color: var(--text-body);
+    cursor: pointer;
+}
+.qs-chip:hover { border-color: var(--border-default); }
+.qs-chip.active { background: var(--ink-900); border-color: var(--ink-900); color: var(--white); }
+.qs-chip:focus-visible, .qs-step:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.qs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-default); flex: 0 0 auto; }
+.qs-saved .qs-dot { background: var(--teal-500, #14b8a6); }
+.qs-edited .qs-dot { background: var(--amber-500, #f59e0b); }
+.qs-step {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-page);
+    font-size: 18px;
+    line-height: 1;
+    color: var(--text-strong);
+    cursor: pointer;
+}
+.qs-step:disabled { opacity: 0.35; cursor: default; }
+.qs-pos {
+    flex: 0 0 auto;
+    font-size: var(--text-xs);
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    padding-right: var(--space-2);
+    white-space: nowrap;
+}
+
+/* The scroll window: questions side by side; each one snaps into place and fills it. */
+.qs-window {
+    --qs-height: clamp(560px, calc(100vh - 220px), 980px);
+    height: var(--qs-height);
+    display: flex;
+    flex-direction: row;
+    gap: 16px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: 12px;
+    padding: 12px;
+    background: var(--surface-page);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg, 16px);
+}
+.qs-card {
+    flex: 0 0 100%;
+    min-width: 0;
+    height: 100%;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    display: flex;
+}
+.qs-help { margin: 0; font-size: var(--text-xs); color: var(--text-muted); text-align: right; }
+
+/* Stacked editor card */
+.answer-card-stacked {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    overflow: hidden;
+}
+.answer-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+}
+.answer-card-title { display: flex; align-items: baseline; gap: var(--space-3); }
+.answer-card-title h3 { margin: 0; }
+.answer-card-marks { font-size: var(--text-xs); font-family: var(--font-mono); color: var(--text-muted); }
+.answer-card-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.answer-card-tools .answer-mode-toggle { margin-bottom: 0; }
+.answer-status-tag.status-edited { background: var(--color-warning-soft, #fef3c7); color: var(--amber-700, #b45309); }
+
+.answer-pane-label {
+    display: block;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-bold);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    color: var(--text-muted);
+    margin-bottom: 6px;
+}
+.answer-question-box {
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    padding: var(--space-3);
+    background: var(--surface-page);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+.answer-question-box .question-text { margin: 0; font-size: var(--text-sm); }
+
+/* Question | Answer: two equal columns that share the card's height. */
+.answer-split {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-4);
+}
+.answer-split.no-question { grid-template-columns: minmax(0, 1fr); }
+
+/* Inside the answer: write above preview, two equal rows. */
+.answer-stack {
+    min-height: 0;
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+    gap: var(--space-3);
+}
+.answer-pane { min-height: 0; display: flex; flex-direction: column; }
+.answer-pane-body {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    overflow-y: auto;
+    margin: 0;
+}
+.answer-card-stacked .answer-textarea { resize: none; min-height: 0; }
+.answer-card-stacked .answer-preview-pane { min-height: 0; }
+.answer-card-stacked .answer-math-hint { margin: 0; }
+.answer-card-stacked .answer-editor-actions { margin-top: 0; }
+
+@media (max-width: 900px) {
+    .answer-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 2fr); }
+    .answer-split.no-question { grid-template-rows: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+    .qs-window { --qs-height: clamp(560px, calc(100vh - 140px), 900px); padding: 8px; gap: 8px; }
+    .qs-pos { display: none; }
+    .qs-help { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .qs-window { scroll-behavior: auto; }
+}
+
+/* A formula wider than the card scrolls inside its pane instead of widening the card. */
+.answer-stack { grid-template-columns: minmax(0, 1fr); }
+.answer-pane { min-width: 0; }
+.answer-card-stacked .answer-preview-pane { overflow-x: auto; }
+.answer-question-box { overflow-x: auto; }
+
+/* On tablets/phones the sidebar becomes a sticky top bar (styles/sidebar.css): sit under it. */
+@media (max-width: 900px) {
+    .qs-bar { top: 62px; }
+}
+
+/* Phones: less nested padding, so the question / write / preview boxes get the room. */
+@media (max-width: 640px) {
+    .qs-window { padding: 0; gap: 8px; background: none; border: 0; scroll-padding-inline: 0; }
+    .answer-card-stacked { padding: var(--space-3); gap: var(--space-2); }
+    .answer-card-head { gap: 6px; }
+    .answer-question-box { padding: var(--space-2) var(--space-3); }
+}
+
+/* Layout (latest): the question is a full-width strip on top; under it the write box and the
+ * preview sit side by side at the same size. Phones stack all three. */
+.answer-split,
+.answer-split.no-question {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+}
+.answer-split.no-question { grid-template-rows: minmax(0, 1fr); }
+.answer-stack {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+@media (max-width: 640px) {
+    .answer-split { grid-template-rows: minmax(0, 1fr) minmax(0, 2fr); }
+    .answer-stack { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+}
