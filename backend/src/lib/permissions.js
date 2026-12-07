@@ -16,6 +16,14 @@ export function requirePermission(area, operation, role, message = "Your role ca
   if (!isAllowed(area, operation, role)) throw forbidden(message)
 }
 
+/** True when the selected deployment's app.yaml `features.<name>` switch is on (invites, classCodes). */
+export const isEnabled = (name) => own(config.app.features, name) === true
+
+/** Throws 403 unless the feature is switched on for this deployment (the data stays either way). */
+export function requireFeature(name, message = 'This feature is turned off on this server.') {
+  if (!isEnabled(name)) throw forbidden(message)
+}
+
 /** How an account with this role may be created: app.yaml roles.<role>.signup includes 'self' / 'invite'. */
 export const canSignUp = (role, mode) => listOf(own(config.app.roles, role)?.signup).includes(mode)
 

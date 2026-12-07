@@ -12,7 +12,7 @@ import {
   passwordProblem,
   verifyAdminPassword,
 } from '../lib/passwords.js'
-import { canSignUp, requirePermission } from '../lib/permissions.js'
+import { canSignUp, isEnabled, requirePermission } from '../lib/permissions.js'
 import { isoNaive, pyRepr, sortBy, truthy } from '../lib/py.js'
 import { issueLoginToken, verifyLoginJwtForAdmin, verifySessionToken } from '../lib/tokens.js'
 import {
@@ -27,6 +27,7 @@ import {
   settings,
   tickets,
 } from '../repositories/admin.repository.js'
+import { writeAuditLog } from '../repositories/audit.js'
 import { createUser, getUserByEmail, setAccountStatus, setTempPassword } from '../repositories/users.repository.js'
 
 // ---- Auth ------------------------------------------------------------------------
@@ -57,15 +58,6 @@ async function requireAdmin(authorization) {
   const claims = await bearerClaims(authorization)
   if (claims.role !== 'admin') throw forbidden('This action is admin-only.')
   return claims
-}
-
-async function writeAuditLog(actor, action, target) {
-  try {
-    await auditLogs.put({ log_id: randomUUID(), timestamp: Date.now() / 1000, actor, action, target })
-  } catch (err) {
-    // Audit logging must never break the admin's action.
-    console.warn(JSON.stringify({ level: 'warn', msg: 'failed to write audit log', action, target, error: err?.message }))
-  }
 }
 
 const str = (v) => (v === undefined || v === null ? '' : String(v))
@@ -132,6 +124,14 @@ async function sendInviteEmail(email, name, link) {
   }
 }
 
+// app.yaml features.invites covers STUDENT invites only (backend/CLASS_CODE_PLAN.md O1): while it is
+// off, students join with a class code. Teacher and admin invites always work (the only way to make
+// those accounts). Pending student invites are kept and work again once the switch is back on.
+const STUDENT_INVITES_OFF = 'Student invites are turned off. Students join with a class code from their teacher.'
+function requireStudentInvites(role) {
+  if ((role || 'student') === 'student' && !isEnabled('invites')) throw forbidden(STUDENT_INVITES_OFF)
+}
+
 async function inviteUsers(p, claims) {
   const invitees = Array.isArray(p.invitees) ? p.invitees : []
   if (!invitees.length) throw badRequest('At least one invitee is required.')
@@ -139,6 +139,7 @@ async function inviteUsers(p, claims) {
   for (const person of invitees) {
     const role = person?.role || 'student'
     if (str(person?.email).trim() && !canSignUp(role, 'invite')) throw badRequest(`${str(role)} accounts can't be created by invite.`)
+    if (str(person?.email).trim()) requireStudentInvites(role)
   }
   let invited = 0
   for (const person of invitees) {
@@ -177,6 +178,7 @@ async function getInviteDetails(p) {
   if (!invite) throw notFound('This invite link is invalid or has already been used.')
   if (invite.consumed) throw badRequest('This invite has already been used.')
   if (Number(invite.expires_at ?? 0) < Date.now() / 1000) throw badRequest('This invite link has expired — ask your admin to resend it.')
+  requireStudentInvites(invite.role)
   return { fullName: invite.full_name, role: invite.role, className: invite.class_name ?? '' }
 }
 
@@ -188,6 +190,7 @@ async function completeFirstLogin(p) {
   const invite = await invites.get({ token: String(token) })
   if (!invite || invite.consumed) throw badRequest('This invite link is invalid or has already been used.')
   if (Number(invite.expires_at ?? 0) < Date.now() / 1000) throw badRequest('This invite link has expired — ask your admin to resend it.')
+  requireStudentInvites(invite.role)
   const problem = passwordProblem(String(password))
   if (problem) throw badRequest(problem)
 

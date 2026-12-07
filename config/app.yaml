@@ -11,8 +11,8 @@
 #  A mistake here (unknown role, typo in an operation name...) stops the
 #  backend from starting with a message that says exactly what's wrong.
 #
-#  NO SECRETS IN THIS FILE: the urls, api, pages and roles sections are
-#  compiled into the browser bundle. Secrets stay in backend .env files /
+#  NO SECRETS IN THIS FILE: the urls, api, pages and roles sections, and the
+#  selected deployment's features switches, are compiled into the browser bundle. Secrets stay in backend .env files /
 #  AWS Secrets Manager.
 #
 #  Environment variables still win over this file (for one-off deploys):
@@ -175,6 +175,11 @@ permissions:
     updateTeacherSettings: [teacher, admin]
     postAnnouncement: [teacher, admin]
     deleteAnnouncement: [teacher, admin]
+    # Class join codes (only while features.classCodes is on; backend/CLASS_CODE_PLAN.md)
+    listClassCodes: [teacher, admin]
+    regenerateClassCode: [teacher, admin]
+    joinClass: [student]
+    listMyClasses: [student]
     # Student screens
     listStudentAssignments: [student]
     requestRecheck: [student]
@@ -225,6 +230,13 @@ permissions:
 #  this switch. Without this section GradeAnt behaves as `aws`.
 deployment: hybrid                   # aws | hybrid
 
+# features: switches per target, applied in EVERY mode (dev, test and production alike,
+#   and the web bundle reads the same values). Missing → invites: true, classCodes: false.
+#   invites     admin invites for STUDENTS (a student joins the invited class). Teacher and
+#               admin invites always work: they are the only way to create those accounts.
+#   classCodes  teachers share a per-class join code; students enter it on their dashboard.
+#   Turning one off hides its screens and its API refuses; the data stays. Flip them here,
+#   no code change (backend/CLASS_CODE_PLAN.md §1.6).
 deployments:
   aws:
     providers:
@@ -233,6 +245,9 @@ deployments:
       email: ses                     # ses | log
       secrets: aws                   # aws (Secrets Manager ARNs allowed) | env (environment only)
       grading: lambda                # lambda (async invoke) | sqs ("Start grading" via a queue)
+    features:
+      invites: true
+      classCodes: false
   hybrid:
     providers:
       database: supabase
@@ -241,6 +256,9 @@ deployments:
                                      # CONTACT_SENDER_EMAIL on a verified SES identity (FREE_TIER_HYBRID.md §3b)
       secrets: env
       grading: sqs
+    features:                        # MVP: students join with a class code; student invites
+      invites: false                 # (sent by email) are off until email delivery works
+      classCodes: true
     urls:                            # merged over urls.production; set your real hosts
       web: https://grade-ant.com     # production site (Netlify grade-ant); dev site is gradeant.netlify.app
       api: https://gradeant-api.onrender.com

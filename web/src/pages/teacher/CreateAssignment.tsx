@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import AlertStack from '../../components/AlertStack'
 import WorkflowPage from '../../components/WorkflowPage'
+import { FEATURES } from '../../config'
 import FileDrop from '../../components/ui/FileDrop'
 import { Card, LoadError, Notice, PageHeader, Pill, ProgressBar, Spinner, StatusPill, StepProgress } from '../../components/ui'
 import { useAlerts } from '../../hooks/useAlerts'
@@ -17,6 +18,8 @@ import {
   getAssignment,
   getParsedQuestions,
   getRubric,
+  listAssignments,
+  listClassCodes,
   markQpUploaded,
   markSolutionUploaded,
   reparseQuestionPaper,
@@ -174,6 +177,8 @@ function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void;
   const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
+  const mine = useAsync((force) => listAssignments(force), [])
+  const knownClasses = [...new Set((mine.data ?? []).map((a) => a.class_name).filter((c): c is string => !!c))].sort()
 
   async function submit() {
     if (!title.trim() || !className.trim()) return onError('Give the assignment a title and a class.')
@@ -205,7 +210,24 @@ function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void;
         </div>
         <div className="ga-field">
           <label htmlFor="ca-class">Class</label>
-          <input id="ca-class" className="ga-input" placeholder="e.g. PHY-204" value={className} onChange={(e) => setClassName(e.target.value)} />
+          <input
+            id="ca-class"
+            className="ga-input"
+            placeholder="e.g. PHY-204"
+            list="ca-class-list"
+            value={className}
+            onChange={(e) => setClassName(e.target.value)}
+          />
+          <datalist id="ca-class-list">
+            {knownClasses.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+          {FEATURES.classCodes && knownClasses.length > 0 && !knownClasses.includes(className.trim()) && className.trim() && (
+            <span className="ga-muted" style={{ fontSize: 13 }}>
+              New class: students will need its own code.
+            </span>
+          )}
         </div>
         <div className="ga-field">
           <label htmlFor="ca-due">Due date</label>
@@ -1023,6 +1045,8 @@ function VerifyStep({
   onError: (m: string) => void
 }) {
   const rubric = useAsync((force) => getRubric(assignment.assignment_id, force), [assignment.assignment_id])
+  const codes = useAsync((force) => (FEATURES.classCodes ? listClassCodes(force) : Promise.resolve([])), [])
+  const classCode = (codes.data ?? []).find((c) => c.class_name === assignment.class_name)
   const [busy, setBusy] = useState(false)
   const rubricTotal = (rubric.data?.rubric ?? []).reduce((s, r) => s + toNumber(r.max_marks), 0)
   const status = assignment.qp_status
@@ -1110,6 +1134,14 @@ function VerifyStep({
         </ul>
       </Card>
       <Card title="Ready to grade?">
+        {classCode && (
+          <div style={{ marginBottom: 12 }}>
+            <Notice tone="info">
+              Students in <strong>{classCode.class_name}</strong> join with code <strong style={{ letterSpacing: 1 }}>{classCode.code}</strong>. Share it
+              with the class; it's also on your Assignments page.
+            </Notice>
+          </div>
+        )}
         <p className="ga-muted">{ready ? 'All items confirmed.' : `Resolve ${items.length - done} open item(s) to enable.`}</p>
         <ProgressBar percent={(done / items.length) * 100} tone={ready ? 'success' : 'brand'} />
         <p className="ga-muted">

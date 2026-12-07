@@ -42,9 +42,12 @@ export const SUPPORTED = {
         'listFlagged', 'acceptFlagged', 'publishGrades', 'remindStudent', 'askAssistant', 'getGradingQueue',
         'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',
         'postAnnouncement', 'deleteAnnouncement',
+        'listClassCodes', 'regenerateClassCode',
       ].map((op) => [op, TEACHERS]),
     ),
     listStudentAssignments: [S],
+    joinClass: [S],
+    listMyClasses: [S],
     requestRecheck: [S],
     getProgress: [S],
     listAnnouncements: EVERYONE,
@@ -72,6 +75,13 @@ export const PROVIDERS = {
   secrets: ['aws', 'env'],
   grading: ['lambda', 'sqs'],
 }
+/**
+ * Feature switches per deployment target (`deployments.<name>.features`). A missing key keeps
+ * today's behaviour: admin student invites on, class codes off. Unlike providers, the selected
+ * target's features apply in EVERY mode, so dev, test and production (and the web bundle, which
+ * reads the same file) always agree. See backend/CLASS_CODE_PLAN.md §1.6.
+ */
+export const FEATURES = { invites: true, classCodes: false }
 export const DEFAULT_DEPLOYMENT = 'aws'
 export const AWS_PROVIDERS = { database: 'dynamodb', ai: 'gemini', email: 'ses', secrets: 'aws', grading: 'lambda' }
 const URL_OVERRIDES = ['web', 'api', 'upload', 'corsOrigins']
@@ -108,12 +118,12 @@ function readDeployment(doc, problems) {
   const parsed = Object.fromEntries(Object.entries(targets).map(([key, target]) => [key, readTarget(key, target, problems)]))
   if (typeof name !== 'string' || !name) {
     problems.push('deployment must be the name of one of the targets under deployments')
-    return { name: DEFAULT_DEPLOYMENT, providers: { ...AWS_PROVIDERS }, urls: {}, warnings: [] }
+    return { name: DEFAULT_DEPLOYMENT, providers: { ...AWS_PROVIDERS }, features: { ...FEATURES }, urls: {}, warnings: [] }
   }
   if (!parsed[name] && !(name === DEFAULT_DEPLOYMENT && !Object.keys(targets).length)) {
     problems.push(`deployment: "${name}" is not defined under deployments (defined: ${Object.keys(targets).join(', ') || 'none'})`)
   }
-  return { name, ...(parsed[name] ?? { providers: { ...AWS_PROVIDERS }, urls: {}, warnings: [] }) }
+  return { name, ...(parsed[name] ?? { providers: { ...AWS_PROVIDERS }, features: { ...FEATURES }, urls: {}, warnings: [] }) }
 }
 
 function readTarget(name, target, problems) {
@@ -133,6 +143,19 @@ function readTarget(name, target, problems) {
     }
   }
 
+  const features = { ...FEATURES }
+  const switches = settings.features === undefined ? {} : settings.features
+  if (!isObject(switches)) problems.push(`deployments.${name}.features must be a mapping`)
+  for (const [key, value] of Object.entries(isObject(switches) ? switches : {})) {
+    if (!Object.hasOwn(FEATURES, key)) {
+      problems.push(`deployments.${name}.features.${key}: unknown feature (expected ${Object.keys(FEATURES).join(', ')})`)
+    } else if (typeof value !== 'boolean') {
+      problems.push(`deployments.${name}.features.${key} must be true or false (got ${JSON.stringify(value)})`)
+    } else {
+      features[key] = value
+    }
+  }
+
   const urls = settings.urls === undefined ? {} : settings.urls
   if (!isObject(urls)) problems.push(`deployments.${name}.urls must be a mapping`)
   for (const key of Object.keys(isObject(urls) ? urls : {})) {
@@ -143,7 +166,7 @@ function readTarget(name, target, problems) {
   if (providers.database === 'supabase' && providers.secrets === 'aws') {
     warnings.push(`deployments.${name}: database supabase with secrets aws reads secrets from AWS Secrets Manager; use secrets: env off AWS`)
   }
-  return { providers, urls: isObject(urls) ? urls : {}, warnings }
+  return { providers, features, urls: isObject(urls) ? urls : {}, warnings }
 }
 
 /** Checks a parsed app.yaml for `mode`; returns the normalised config or throws listing every problem. */
@@ -229,13 +252,20 @@ export function validateAppConfig(raw, mode) {
 
   if (problems.length) throw new Error(`Invalid config/app.yaml (${mode}):\n  - ${problems.join('\n  - ')}`)
 
+  const warnings = [...deployment.warnings]
+  const { invites, classCodes } = deployment.features
+  if (!invites && !classCodes && roles.student.signup.includes('self')) {
+    warnings.push(`deployments.${deployment.name}: invites and classCodes are both off, so self-signed-up students have no way into a class`)
+  }
+
   return {
     urls: { web: urls.web.replace(/\/+$/, ''), api: urls.api, upload: urls.upload || '', corsOrigins: urls.corsOrigins },
     api,
     pages,
     roles,
     permissions,
-    deployment: { name: deployment.name, providers: deployment.providers, warnings: deployment.warnings },
+    features: { ...deployment.features },
+    deployment: { name: deployment.name, providers: deployment.providers, features: { ...deployment.features }, warnings },
   }
 }
 

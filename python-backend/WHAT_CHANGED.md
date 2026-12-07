@@ -266,3 +266,22 @@ comes back in any pipeline prompt.
 
 **Going back:** the prompts live in the `gradeant-python-common` layer. Re-select the previous layer
 version on both functions to restore the old wording.
+
+---
+
+## 11. Update: class codes and the invites switch (2026-12-08)
+
+Students can join a class with a code from their teacher instead of an admin invite
+(`backend/CLASS_CODE_PLAN.md`). That is built in the **Node API only** (the live hybrid deployment).
+This Python API:
+
+- refuses the four new operations (`listClassCodes`, `regenerateClassCode`, `joinClass`,
+  `listMyClasses`) with 403 "Class codes are turned off on this server.";
+- honours the new `features.invites` switch in `config/app.yaml` like Node: while it is off, admin
+  invites for **students** are refused (teacher and admin invites still work), and a pending student
+  invite waits until it is back on;
+- validates the new `features` section (same names and defaults as Node; a test pins them).
+
+The aws target in `config/app.yaml` keeps `invites: true, classCodes: false`, so nothing changes for
+an all-AWS deployment.
+

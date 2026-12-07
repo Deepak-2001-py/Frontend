@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom'
+import JoinClassCard from '../../components/JoinClassCard'
 import WorkflowPage from '../../components/WorkflowPage'
+import { FEATURES } from '../../config'
 import { ActionTile, AppHero, AppStat, Panel, ScoreRing, Stagger } from '../../components/app/AppKit'
 import { EmptyState, GradePill, Notice, Pill, StatusPill } from '../../components/ui'
 import { useAuth } from '../../auth/AuthContext'
@@ -9,7 +11,7 @@ import { isRouteMissing } from '../../lib/api'
 import { gradesRequest, toNumber, type GradeResult } from '../../lib/grading'
 import { isPublished, reached } from '../../lib/status'
 import { formatWhen } from '../../lib/dates'
-import { listAnnouncements, listStudentAssignments, type StudentAssignment } from '../../lib/workflow'
+import { listAnnouncements, listMyClasses, listStudentAssignments, type StudentAssignment } from '../../lib/workflow'
 
 interface Result {
   a: StudentAssignment
@@ -66,6 +68,14 @@ export default function StudentDashboard() {
   )
 
   const notes = useAsync((force) => listAnnouncements(force), [])
+  // Class codes (backend/CLASS_CODE_PLAN.md): a student with no class sees the Join card first.
+  const myClasses = useAsync((force) => (FEATURES.classCodes ? listMyClasses(force) : Promise.resolve(null)), [])
+  const noClass = FEATURES.classCodes && myClasses.data !== undefined && myClasses.data !== null && myClasses.data.length === 0
+  const joined = () => {
+    myClasses.reload(true)
+    data.reload(true)
+    notes.reload(true)
+  }
   const has = !!data.data
   const all = data.data?.assignments ?? []
   const results = data.data?.results ?? []
@@ -115,6 +125,8 @@ export default function StudentDashboard() {
           work and look up grades.
         </Notice>
       )}
+
+      {noClass && <JoinClassCard prominent onJoined={joined} />}
 
       <Stagger className="app-stats">
         <AppStat icon="pending_actions" label="To do" value={has ? todo.length : null} tone="brand" note={next && dueText(next.due_at)?.text} />
@@ -227,6 +239,21 @@ export default function StudentDashboard() {
         </Panel>
         </div>
       </Stagger>
+
+      {FEATURES.classCodes && !noClass && myClasses.data && (
+        <Stagger className="app-grid">
+          <Panel title="Your classes">
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {myClasses.data.map((c) => (
+                <Pill key={c} tone="brand">
+                  {c}
+                </Pill>
+              ))}
+            </div>
+          </Panel>
+          <JoinClassCard onJoined={joined} />
+        </Stagger>
+      )}
     </WorkflowPage>
   )
 }

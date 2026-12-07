@@ -482,10 +482,23 @@ def _send_invite_email(email: str, name: str, invite_link: str):
         print(f"WARNING: failed to send invite email to {email}: {exc}")
 
 
+# app.yaml features.invites covers STUDENT invites only (backend/CLASS_CODE_PLAN.md O1), same as Node's
+# admin.service.js: while it is off, students join with a class code; teacher/admin invites still work.
+STUDENT_INVITES_OFF = "Student invites are turned off. Students join with a class code from their teacher."
+
+
+def _require_student_invites(role):
+    if (role or "student") == "student" and not config.is_enabled("invites"):
+        raise ForbiddenError(STUDENT_INVITES_OFF)
+
+
 def invite_users(payload, claims):
     invitees = payload.get("invitees") or []
     if not invitees:
         raise ValidationError("At least one invitee is required.")
+    for person in invitees:
+        if (person.get("email") or "").strip():
+            _require_student_invites(person.get("role"))
 
     invited_count = 0
     for person in invitees:
@@ -539,6 +552,7 @@ def get_invite_details(payload, claims):
         raise ValidationError("This invite has already been used.")
     if float(invite.get("expires_at", 0)) < time.time():
         raise ValidationError("This invite link has expired — ask your admin to resend it.")
+    _require_student_invites(invite.get("role"))
 
     return {
         "fullName": invite["full_name"],
@@ -560,6 +574,7 @@ def complete_first_login(payload, claims):
         raise ValidationError("This invite link is invalid or has already been used.")
     if float(invite.get("expires_at", 0)) < time.time():
         raise ValidationError("This invite link has expired — ask your admin to resend it.")
+    _require_student_invites(invite.get("role"))
 
     problem = _password_problem(str(password))
     if problem:

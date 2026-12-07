@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import WorkflowPage from '../../components/WorkflowPage'
+import { FEATURES } from '../../config'
 import { Card, EmptyState, LoadError, PageHeader, Pill, Spinner, StatusPill } from '../../components/ui'
 import { useAsync } from '../../hooks/useAsync'
 import { isPublished, reached, studentTimeline } from '../../lib/status'
@@ -48,7 +49,18 @@ export default function AssignmentInbox() {
       {list.loading && !list.data && <Spinner label="Loading your assignments…" />}
       {list.data && shown.length === 0 && (
         <Card>
-          <EmptyState title={tab === 'todo' ? "You're all caught up" : 'Nothing here yet'} />
+          <EmptyState
+            title={tab === 'todo' ? "You're all caught up" : 'Nothing here yet'}
+            action={
+              FEATURES.classCodes && (list.data?.length ?? 0) === 0 ? (
+                <Link to="/student/dashboard" className="ga-btn ga-btn-secondary">
+                  Join a class with a code
+                </Link>
+              ) : undefined
+            }
+          >
+            {FEATURES.classCodes && (list.data?.length ?? 0) === 0 ? 'No class yet? Ask your teacher for the class code.' : undefined}
+          </EmptyState>
         </Card>
       )}
       <div className="ga-list">

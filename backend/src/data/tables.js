@@ -25,6 +25,8 @@ const SPECS = {
   settings: { pg: 'settings', keys: ['setting_key'] },
   invites: { pg: 'invites', keys: ['token'] },
   analytics: { pg: 'analytics', keys: ['metric_key'] },
+  // Class join codes (sql/008_class_codes.sql, backend/CLASS_CODE_PLAN.md).
+  classes: { pg: 'classes', keys: ['class_name'], indexes: () => ({ 'join_code-index': 'join_code' }) },
 }
 
 export const SCHEMA = 'gradeant'

@@ -147,14 +147,45 @@ def test_class_boundaries(env):
 
 
 # 4 -------------------------------------------------------------------------------------------
-def test_invited_student_gets_the_invite_class(env):
+def test_invited_student_gets_the_invite_class(env, monkeypatch):
     ddb, m = env
+    monkeypatch.setattr(m['admin'].config, 'features', lambda: {'invites': True, 'classCodes': False})
     ddb.Table('GradeAnt_Users').put_item(Item={'user_id': 'N1', 'email': 'news@x.edu', 'role': 'student', 'status': 'invited'})
     ddb.Table('GradeAnt_Invites').put_item(Item={'token': 'tok-1', 'user_id': 'N1', 'full_name': 'New', 'role': 'student',
                                                  'class_name': 'PHY-204', 'expires_at': int(time.time()) + 600, 'consumed': False})
     status, _ = call(m['admin'], '/admin', {'operation': 'completeFirstLogin', 'token': 'tok-1', 'password': 'Welcome123'})
     assert status == 200
     assert ddb.Table('Users').get_item(Key={'email': 'news@x.edu'})['Item']['classes'] == ['PHY-204']
+
+
+def test_student_invites_follow_the_invites_switch(env, monkeypatch):
+    """features.invites off (backend/CLASS_CODE_PLAN.md O1): student invites are refused, teacher invites work,
+    a pending student invite waits and completes once the switch is back on. Same as Node's security.test.js."""
+    ddb, m = env
+    switches = {'invites': False, 'classCodes': True}
+    monkeypatch.setattr(m['admin'].config, 'features', lambda: dict(switches))
+    ddb.Table('GradeAnt_Users').put_item(Item={'user_id': 'P1', 'email': 'pend@x.edu', 'role': 'student', 'status': 'invited'})
+    ddb.Table('GradeAnt_Invites').put_item(Item={'token': 'tok-p', 'user_id': 'P1', 'full_name': 'Pending', 'role': 'student',
+                                                 'class_name': 'PHY', 'expires_at': int(time.time()) + 600, 'consumed': False})
+    status, body = call(m['admin'], '/admin', {'operation': 'getInviteDetails', 'token': 'tok-p'})
+    assert status == 403 and 'class code' in body['message']
+    assert call(m['admin'], '/admin', {'operation': 'completeFirstLogin', 'token': 'tok-p', 'password': 'Welcome123'})[0] == 403
+    assert 'Item' not in ddb.Table('Users').get_item(Key={'email': 'pend@x.edu'})
+    switches['invites'] = True
+    assert call(m['admin'], '/admin', {'operation': 'completeFirstLogin', 'token': 'tok-p', 'password': 'Welcome123'})[0] == 200
+    assert ddb.Table('Users').get_item(Key={'email': 'pend@x.edu'})['Item']['classes'] == ['PHY']
+
+
+def test_student_invite_refused_while_off_teacher_invite_allowed(monkeypatch):
+    import admin
+    monkeypatch.setattr(admin.config, 'features', lambda: {'invites': False, 'classCodes': True})
+    import pytest as _pt
+    with _pt.raises(admin.ForbiddenError, match='class code'):
+        admin._require_student_invites('student')
+    with _pt.raises(admin.ForbiddenError):
+        admin._require_student_invites(None)  # the default role is student
+    admin._require_student_invites('teacher')
+    admin._require_student_invites('admin')
 
 
 # 5 -------------------------------------------------------------------------------------------

@@ -21,9 +21,12 @@ const server = app.listen(port, host, () => {
       mode: config.mode,
       envFiles: config.envFiles,
       drivers: config.drivers,
+      features: config.app.features,
     }),
   )
 })
+
+for (const warning of config.deployment.warnings ?? []) console.warn(JSON.stringify({ level: 'warn', msg: warning }))
 
 // Lambda sends SIGTERM before removing an environment and allows ~1 s for cleanup.
 for (const signal of ['SIGTERM', 'SIGINT']) {

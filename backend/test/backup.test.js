@@ -33,8 +33,9 @@ after(() => db.close())
 describe('backup → restore test', () => {
   test('every gradeant table is found with its key columns (composite keys in order)', async () => {
     const tables = Object.fromEntries((await listTables(query)).map((t) => [t.table, t.keys]))
-    assert.equal(Object.keys(tables).length, 13)
+    assert.equal(Object.keys(tables).length, 14)
     assert.deepEqual(tables.submissions, ['assignment_id', 'student_id'])
+    assert.deepEqual(tables.classes, ['class_name']) // class join codes (sql/008), backed up like the rest
     assert.deepEqual(tables.invites, ['token'])
   })
 
@@ -73,6 +74,6 @@ describe('backup → restore test', () => {
     const { header, rows, manifest } = decode(encode(await dump(query), '2026-11-18T03:00:00.000Z'))
     assert.deepEqual(header, { format: 'gradeant-backup', version: 1, created_at: '2026-11-18T03:00:00.000Z' })
     assert.equal(rows.length, 6)
-    assert.equal(Object.keys(manifest).length, 13)
+    assert.equal(Object.keys(manifest).length, 14)
   })
 })

@@ -1,7 +1,7 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
-import { API, ROLES, SELF_SIGNUP_ROLES, type RoleName } from '../../config'
+import { API, FEATURES, ROLES, SELF_SIGNUP_ROLES, type RoleName } from '../../config'
 import { apiRequest } from '../../lib/api'
 import { dashboardPath } from '../../lib/session'
 import { AuthShell, Notice, PasswordInput, PasswordRules, RoleSwitch, SignupPreview } from './AuthLayout'
@@ -156,6 +156,11 @@ export default function Signup() {
               <input type="text" {...field('gradeLevel')} />
             </div>
           </div>
+        )}
+        {role === 'student' && FEATURES.classCodes && (
+          <p className="au-lead" style={{ fontSize: 14, margin: 0 }}>
+            Got a class code from your teacher? You'll enter it on your dashboard after signing up.
+          </p>
         )}
 
         <div className="lp-field">

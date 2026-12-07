@@ -71,3 +71,20 @@ export const listDirectory = () =>
     ProjectionExpression: 'user_id, email, #n, userRole, classes',
     ExpressionAttributeNames: { '#n': 'name' },
   })
+
+/**
+ * Sets a student's class list, only if nobody changed it since it was read: `prevVersion` is the
+ * classes_version read with it (undefined = never set by a class code). A plain number condition,
+ * because the DynamoDB emulator can't compare lists and the translator has no list_append. A
+ * concurrent change fails with ConditionalCheckFailedException; the caller re-reads
+ * (backend/CLASS_CODE_PLAN.md §1.4).
+ */
+export const setStudentClasses = (email, prevVersion, next, at) => {
+  const known = typeof prevVersion === 'number'
+  return users.update({
+    Key: { email },
+    UpdateExpression: 'SET classes = :next, classes_version = :v, updated_at = :at',
+    ConditionExpression: known ? 'classes_version = :pv' : 'attribute_not_exists(classes_version)',
+    ExpressionAttributeValues: { ':next': next, ':v': (known ? prevVersion : 0) + 1, ':at': at, ...(known ? { ':pv': prevVersion } : {}) },
+  })
+}

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { FEATURES } from '../../config'
 import { adminApiRequest } from '../../lib/api'
 import AdminLayout, { capitalize, useAdminAlert } from './AdminLayout'
 import { AdminModal, ConfirmButton, useAdminData, useDebounced } from './adminShared'
+
+// While student invites are off (app.yaml features.invites), unassigned rows default to teacher:
+// the API refuses student invites then (backend/CLASS_CODE_PLAN.md O1).
+const DEFAULT_INVITE_ROLE = FEATURES.invites ? 'student' : 'teacher'
 
 interface User {
   id: string
@@ -97,8 +102,8 @@ function AddPeopleWizard({
   async function send() {
     setSending(true)
     try {
-      // Unassigned rows default to student, matching the role select's default.
-      await adminApiRequest('inviteUsers', { invitees: queue.map((p) => ({ ...p, role: p.role || 'student' })) })
+      // Unassigned rows default to DEFAULT_INVITE_ROLE, matching the role select.
+      await adminApiRequest('inviteUsers', { invitees: queue.map((p) => ({ ...p, role: p.role || DEFAULT_INVITE_ROLE })) })
       showAlert(`Sent ${queue.length} invite(s).`, 'success')
       onClose()
       onSent()
@@ -228,7 +233,7 @@ function AddPeopleWizard({
               <tr>
                 <th>Person</th>
                 <th>Role</th>
-                <th>Class</th>
+                {FEATURES.invites && <th>Class</th>}
               </tr>
             </thead>
             <tbody>
@@ -241,12 +246,13 @@ function AddPeopleWizard({
                     </div>
                   </td>
                   <td>
-                    <select className="admin-role-select" value={p.role || 'student'} onChange={(e) => update(i, { role: e.target.value })}>
+                    <select className="admin-role-select" value={p.role || DEFAULT_INVITE_ROLE} onChange={(e) => update(i, { role: e.target.value })}>
                       <option value="teacher">Teacher</option>
-                      <option value="student">Student</option>
+                      {FEATURES.invites && <option value="student">Student</option>}
                       <option value="admin">Admin</option>
                     </select>
                   </td>
+                  {FEATURES.invites && (
                   <td>
                     <input
                       type="text"
@@ -257,6 +263,7 @@ function AddPeopleWizard({
                       onChange={(e) => update(i, { className: e.target.value })}
                     />
                   </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -265,6 +272,7 @@ function AddPeopleWizard({
         <div className="admin-info-callout">
           <span className="material-icons" style={{ fontSize: 16 }}>info</span>Role sets each person's permissions &amp;
           navigation — see the permission matrix on the Reset Requests page.
+          {!FEATURES.invites && ' Students join with a class code from their teacher, so only teachers and admins are invited here.'}
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <button type="button" className="btn btn-secondary" onClick={() => setStep(1)}>

@@ -111,3 +111,32 @@ def test_node_and_python_accept_the_same_values():
     node = open(os.path.join(ROOT, '..', 'backend', 'src', 'config', 'appConfig.js'), encoding='utf-8').read()
     for provider, values in config.PROVIDERS.items():
         assert f"{provider}: [{', '.join(repr(v) for v in values)}]" in node, provider
+
+
+def test_feature_switch_names_and_defaults_match_node():
+    """features (backend/CLASS_CODE_PLAN.md §1.6): the two copies must not drift."""
+    node = open(os.path.join(ROOT, '..', 'backend', 'src', 'config', 'appConfig.js'), encoding='utf-8').read()
+    js = 'export const FEATURES = { ' + ', '.join(f'{k}: {str(v).lower()}' for k, v in config.FEATURES.items()) + ' }'
+    assert js in node
+
+
+def test_features_follow_the_selected_target_and_are_validated(use_doc):
+    doc = copy.deepcopy(shipped())
+    doc['deployment'] = 'hybrid'
+    use_doc(doc)
+    assert config.features() == {'invites': False, 'classCodes': True}
+    assert config.is_enabled('classCodes') and not config.is_enabled('invites')
+    doc = copy.deepcopy(shipped())
+    doc['deployment'] = 'aws'
+    del doc['deployments']['aws']['features']
+    use_doc(doc)
+    assert config.features() == config.FEATURES
+    for mutate, message in [
+        (lambda d: d['deployments']['hybrid']['features'].update(classcodes=True), 'features.classcodes: unknown feature'),
+        (lambda d: d['deployments']['hybrid']['features'].update(invites='no'), 'features.invites must be true or false'),
+    ]:
+        bad = copy.deepcopy(shipped())
+        mutate(bad)
+        use_doc(bad)
+        with pytest.raises(RuntimeError, match=message.replace('.', r'\.')):
+            config.app_config()

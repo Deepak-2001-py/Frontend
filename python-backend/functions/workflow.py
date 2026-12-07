@@ -1395,6 +1395,15 @@ def _invoke_self(payload):
 # Handler
 # ----------------------------------------------------------------------
 
+# Class join codes (backend/CLASS_CODE_PLAN.md O8): only the Node API implements them. This all-AWS twin
+# refuses them with Node's "off" message; turn features.classCodes on only on a Node deployment.
+CLASS_CODES_OFF = 'Class codes are turned off on this server.'
+
+
+def _class_codes_not_here(body, caller):
+    raise ApiError(403, CLASS_CODES_OFF)
+
+
 OPERATIONS = {
     'listAssignments': list_assignments,
     'getAssignment': get_assignment,
@@ -1427,6 +1436,10 @@ OPERATIONS = {
     'postAnnouncement': post_announcement,
     'listAnnouncements': list_announcements,
     'deleteAnnouncement': delete_announcement,
+    'listClassCodes': _class_codes_not_here,
+    'regenerateClassCode': _class_codes_not_here,
+    'joinClass': _class_codes_not_here,
+    'listMyClasses': _class_codes_not_here,
 }
 
 

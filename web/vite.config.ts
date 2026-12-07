@@ -7,7 +7,7 @@ import { parse } from 'yaml'
 
 // config/app.yaml (the main config, at the repo root) → __APP_CONFIG__ in the
 // bundle. Only the public parts are compiled in: this mode's URLs, the API
-// paths, web pages, and each role's label and signup options. Restart
+// paths, web pages, each role's label and signup options, and the feature switches. Restart
 // `npm run dev` after editing the file.
 function loadAppConfig(mode: string) {
   const file = path.resolve(process.env.APP_CONFIG_FILE || path.join(__dirname, '..', 'config', 'app.yaml'))
@@ -25,7 +25,11 @@ function loadAppConfig(mode: string) {
       { label: r.label, signup: r.signup },
     ]),
   )
-  return { urls: { api: urls.api, upload: urls.upload || '' }, api: doc.api, pages: doc.pages, roles }
+  // Feature switches (backend/CLASS_CODE_PLAN.md §1.6): the selected target's, in EVERY mode, so the
+  // screens match what the API allows. Missing → invites on, class codes off (today's behaviour).
+  const switches = doc?.deployments?.[doc?.deployment ?? 'aws']?.features ?? {}
+  const features = { invites: switches.invites ?? true, classCodes: switches.classCodes ?? false }
+  return { urls: { api: urls.api, upload: urls.upload || '' }, api: doc.api, pages: doc.pages, roles, features }
 }
 
 // The page stylesheets in src/styles/pages/ are the original per-page CSS

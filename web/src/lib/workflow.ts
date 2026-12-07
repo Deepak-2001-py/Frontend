@@ -161,6 +161,8 @@ const READS = new Set([
   'getTeacherSettings',
   'getProgress',
   'listAnnouncements',
+  'listClassCodes',
+  'listMyClasses',
 ])
 
 export async function workflowRequest<T>(operation: string, payload: Record<string, unknown> = {}, force = false): Promise<T> {
@@ -414,3 +416,30 @@ export const postAnnouncement = (input: { class_name: string; title: string; mes
 
 export const deleteAnnouncement = (announcementId: string) =>
   workflowRequest<{ ok: boolean }>('deleteAnnouncement', { announcement_id: announcementId })
+
+// ---- Class join codes (backend/CLASS_CODE_PLAN.md; only while FEATURES.classCodes) ----
+
+/** One of the teacher's classes and its current join code (shown as ABCD-EFGH). */
+export interface ClassCode {
+  class_name: string
+  code: string
+  assignments: number
+  students: number
+  /** Another teacher uses this class name too: they share the code. */
+  shared: boolean
+  code_created_at?: string | null
+}
+
+export const listClassCodes = (force = false) =>
+  workflowRequest<{ classes?: ClassCode[] }>('listClassCodes', {}, force).then((d) => d?.classes ?? [])
+
+/** A new code for the class; the old one stops working at once. Students who joined stay. */
+export const regenerateClassCode = (className: string) =>
+  workflowRequest<{ class_name: string; code: string }>('regenerateClassCode', { class_name: className })
+
+/** Students: join a class with the code from their teacher. */
+export const joinClass = (code: string) =>
+  workflowRequest<{ class_name: string; already_member: boolean; assignments: number }>('joinClass', { code })
+
+export const listMyClasses = (force = false) =>
+  workflowRequest<{ classes?: string[] }>('listMyClasses', {}, force).then((d) => d?.classes ?? [])

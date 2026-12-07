@@ -3,6 +3,7 @@
 // team inbox (config.mail.contactInbox) with the visitor as Reply-To.
 import { sendEmail } from '../aws/ses.js'
 import config from '../config/index.js'
+import { createLimiter } from '../lib/rateLimit.js'
 import { badRequest, HttpError } from '../lib/errors.js'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -12,19 +13,10 @@ const KINDS = {
 }
 const LIMITS = { name: 120, email: 200, subject: 120, school: 200, students: 20, message: 5000 }
 
-// Per-instance limiter (Lambda instances are short-lived; this stops bursts, not a determined sender).
-const WINDOW_MS = 10 * 60 * 1000
-const MAX_PER_WINDOW = 5
-const recent = new Map()
-
-function rateLimit(client) {
-  const now = Date.now()
-  const hits = (recent.get(client) ?? []).filter((t) => now - t < WINDOW_MS)
-  if (hits.length >= MAX_PER_WINDOW) throw new HttpError(429, 'Too many messages. Please try again in a few minutes, or email us directly.')
-  hits.push(now)
-  recent.set(client, hits)
-  if (recent.size > 5000) recent.clear()
-}
+// Per-instance limiter (lib/rateLimit.js): stops bursts, not a determined sender.
+const limiter = createLimiter({ windowMs: 10 * 60 * 1000, max: 5 })
+const rateLimit = (client) =>
+  limiter.take(client, () => new HttpError(429, 'Too many messages. Please try again in a few minutes, or email us directly.'))
 
 const clean = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max)
 const oneLine = (v) => v.replace(/\s+/g, ' ')

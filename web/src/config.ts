@@ -33,6 +33,13 @@ export const API = {
 // Assignment workflow resource (wireframes §13–§15, §19, §20).
 export const WORKFLOW_PATH: string = import.meta.env.VITE_WORKFLOW_PATH || app.api.workflow
 
+/**
+ * Feature switches (app.yaml deployments.<target>.features; backend/CLASS_CODE_PLAN.md §1.6).
+ * invites: admins may invite STUDENTS into a class. classCodes: students join with a teacher's class code.
+ * The API enforces the same switches; these only decide what the screens show.
+ */
+export const FEATURES: { invites: boolean; classCodes: boolean } = app.features
+
 /** Web app pages the backend links to (app.yaml pages section). */
 export const PAGES = app.pages
 

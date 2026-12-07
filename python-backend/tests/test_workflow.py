@@ -333,3 +333,11 @@ def test_announcements(wf):
     assert call(wf, 't@x.edu', 'deleteAnnouncement', announcement_id=nid)[0] == 200
     assert call(wf, 'a@x.edu', 'listAnnouncements')[1]['announcements'] == []
     assert call(wf, 't@x.edu', 'deleteAnnouncement', announcement_id=nid)[0] == 404
+
+
+def test_class_code_operations_are_refused_on_the_python_api(wf):
+    """backend/CLASS_CODE_PLAN.md O8: only the Node API implements class codes; this twin refuses them."""
+    for user, op, payload in [('t@x.edu', 'listClassCodes', {}), ('t@x.edu', 'regenerateClassCode', {'class_name': 'PHY-204'}),
+                              ('a@x.edu', 'joinClass', {'code': 'ABCD-EFGH'}), ('a@x.edu', 'listMyClasses', {})]:
+        code, body = call(wf, user, op, **payload)
+        assert code == 403 and body['error'] == 'Class codes are turned off on this server.', op

@@ -183,3 +183,10 @@ student-details and profile pages keep their markup and get the same look from
 | `getTeacherSettings` / `updateTeacherSettings` | — / `settings` | `{ settings: {default_persona, partial_credit, notify_submissions, notify_flagged} }` | Settings (defaults feed `setGradingMethod`) |
 | `getProgress` | — | published results, average, by-class averages, due soon, streak, insight | Student Progress |
 | `postAnnouncement` / `listAnnouncements` / `deleteAnnouncement` | `class_name, title, message` / — / `announcement_id` | `{ announcement }` / `{ announcements }` / `{ ok }` | Announcements |
+| `listClassCodes` | — | `{ classes: [{class_name, code: "ABCD-EFGH", assignments, students, shared, code_created_at}] }` | Teacher Assignments + Students (class codes panel), create-assignment Verify step |
+| `regenerateClassCode` | `class_name` | `{ class_name, code }` (403 not your class, 409 changed meanwhile) | Class codes panel "New code" |
+| `joinClass` (student) | `code` (case, spaces, dash ignored) | `{ class_name, already_member, assignments }` (400 bad shape, 404 no match, 429 too many wrong codes) | Student dashboard "Join a class" |
+| `listMyClasses` (student) | — | `{ classes: string[] }` | Student dashboard "Your classes" |
+
+The four class-code operations answer 403 "Class codes are turned off on this server." while
+`config/app.yaml` `features.classCodes` is off (backend/CLASS_CODE_PLAN.md); the screens hide them too.

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 const SQL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'sql')
-export const SCHEMA_FILES = ['001_schema.sql', '002_pipeline_api.sql', '004_qp_parse.sql', '006_solution_parse.sql'] // 003, 005 and 007 need Supabase's roles
+export const SCHEMA_FILES = ['001_schema.sql', '002_pipeline_api.sql', '004_qp_parse.sql', '006_solution_parse.sql', '008_class_codes.sql'] // 003, 005, 007 and 009 need Supabase's roles
 const SKIP = new Set(['schema_migrations']) // bookkeeping of sql-apply.mjs, recreated by it
 export const FORMAT = 'gradeant-backup'
 

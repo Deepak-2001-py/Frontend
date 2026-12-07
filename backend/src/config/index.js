@@ -143,10 +143,12 @@ const config = {
     pages: app.pages,
     roles: app.roles,
     permissions: app.permissions,
+    // Feature switches of the selected deployment target (invites, classCodes; lib/permissions.js).
+    features: { ...app.features },
   },
 
   // The selected config/app.yaml deployment target and its providers (see driver() above).
-  deployment: { name: app.deployment.name, providers: { ...providers }, warnings: app.deployment.warnings },
+  deployment: { name: app.deployment.name, providers: { ...providers }, features: { ...app.features }, warnings: app.deployment.warnings },
 
   drivers: {
     // memory (dynalite) and pglite (in-process Postgres) are for local runs and tests only.
@@ -195,6 +197,7 @@ const config = {
     settings: str('SETTINGS_TABLE', 'GradeAnt_Settings'),
     invites: str('INVITES_TABLE', 'GradeAnt_Invites'),
     analytics: str('ANALYTICS_TABLE', 'GradeAnt_Analytics'),
+    classes: str('CLASSES_TABLE', 'GradeAnt_Classes'),
   },
 
   auth: {

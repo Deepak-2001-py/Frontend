@@ -37,8 +37,11 @@ SUPPORTED = {
             'setGradingMethod', 'getRubric', 'approveRubric', 'startGrading', 'getGradingRun', 'listSubmissions',
             'listFlagged', 'acceptFlagged', 'publishGrades', 'remindStudent', 'askAssistant', 'getGradingQueue',
             'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',
-            'postAnnouncement', 'deleteAnnouncement')},
+            'postAnnouncement', 'deleteAnnouncement',
+            'listClassCodes', 'regenerateClassCode')},
         'listStudentAssignments': [_S],
+        'joinClass': [_S],
+        'listMyClasses': [_S],
         'requestRecheck': [_S],
         'getProgress': [_S],
         'listAnnouncements': _EVERYONE,
@@ -189,6 +192,9 @@ PROVIDERS = {
     'secrets': ('aws', 'env'),
     'grading': ('lambda', 'sqs'),
 }
+# Feature switches per target (deployments.<name>.features), same names and defaults as Node's
+# appConfig.js FEATURES (pinned by tests/test_config_providers.py). backend/CLASS_CODE_PLAN.md §1.6.
+FEATURES = {'invites': True, 'classCodes': False}
 DEFAULT_DEPLOYMENT = 'aws'
 AWS_PROVIDERS = {'database': 'dynamodb', 'ai': 'gemini', 'email': 'ses', 'secrets': 'aws', 'grading': 'lambda'}
 
@@ -204,6 +210,15 @@ def _validate_deployments(doc, problems):
         if not isinstance(target, dict):
             problems.append(f'deployments.{key} must be a mapping')
             continue
+        switches = target.get('features', {})
+        if not isinstance(switches, dict):
+            problems.append(f'deployments.{key}.features must be a mapping')
+        else:
+            for feature, value in switches.items():
+                if feature not in FEATURES:
+                    problems.append(f'deployments.{key}.features.{feature}: unknown feature (expected {", ".join(FEATURES)})')
+                elif not isinstance(value, bool):
+                    problems.append(f'deployments.{key}.features.{feature} must be true or false (got {value!r})')
         given = target.get('providers', {})
         if not isinstance(given, dict):
             problems.append(f'deployments.{key}.providers must be a mapping')
@@ -224,6 +239,17 @@ def providers():
     doc = app_config()
     target = (doc.get('deployments') or {}).get(doc.get('deployment', DEFAULT_DEPLOYMENT)) or {}
     return {**AWS_PROVIDERS, **(target.get('providers') or {})}
+
+
+def features():
+    """The selected target's feature switches, in every mode (like Node; missing → FEATURES)."""
+    doc = app_config()
+    target = (doc.get('deployments') or {}).get(doc.get('deployment', DEFAULT_DEPLOYMENT)) or {}
+    return {**FEATURES, **(target.get('features') or {})}
+
+
+def is_enabled(name):
+    return features().get(name) is True
 
 
 def database():

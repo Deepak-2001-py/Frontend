@@ -91,6 +91,54 @@ deployments:
 ```
 Commit it. Render redeploys the API with Supabase, Gemini, SQS grading and log-only email, and Netlify rebuilds the web app pointing at Render.
 
+## 7b. Feature switches: class codes on, student invites off (MVP)
+
+`config/app.yaml` → `deployments.hybrid.features` (backend/CLASS_CODE_PLAN.md):
+
+```yaml
+    features:
+      invites: false     # admins can't invite STUDENTS (teacher/admin invites still work)
+      classCodes: true   # teachers share a per-class code; students enter it on their dashboard
+```
+
+Both the API and the web read the same switches, in every mode. Flipping one is a one-line commit:
+Render and Netlify redeploy from it, no code change. A switch that is off hides its screens and its
+API operations answer 403; nothing is deleted.
+
+**First deploy of class codes (order matters):**
+1. Supabase first. In `backend/` with `SUPABASE_DB_URL` = Supabase → Connect → Session pooler URI:
+   `npm run sql:apply -- --dry-run` must list only `008_class_codes.sql` and `009_class_codes_access.sql`,
+   then `npm run sql:apply`. Without the CLI: SQL Editor → paste `008`, Run, then `009`, Run.
+   Check: `select count(*) from gradeant.classes;` → 0, and
+   `select relrowsecurity from pg_class where relname = 'classes';` → true.
+   The SQL is additive: the running API is unaffected.
+2. Then push / merge. Render (API) and Netlify (web) redeploy from the same commit. No new Render
+   environment variables, nothing on AWS.
+3. Smoke test: a teacher sees "Class codes" on Assignments; a new student account enters the code on
+   its dashboard and sees the class's published assignments; a wrong code says "didn't match";
+   Admin → Audit logs shows "Joined class via code".
+
+**Support (Supabase SQL Editor):**
+```sql
+-- who is in a class
+select email, item->>'name' as name from gradeant.users where item->'classes' ? 'PHY-204';
+-- take a student out of a class (they joined the wrong one)
+update gradeant.users set item = jsonb_set(item, '{classes}', (item->'classes') - 'PHY-204')
+where email = '<student email>';
+-- a class's current code (teachers also see it in the app)
+select class_name, join_code from gradeant.classes where class_name = 'PHY-204';
+```
+A teacher's **New code** button is the way to stop an old code that was shared too widely.
+Students who already joined stay in the class.
+
+**Undo:** set `classCodes: false` (and `invites: true` if wanted) and push. Students keep the classes
+they joined (the same data an invite writes); the codes stay in `gradeant.classes` for later.
+
+**Later, back to invites:** set `invites: true, classCodes: false`; also set
+`roles.student.signup: [invite]` if students should no longer sign themselves up (otherwise the API
+warns at startup that self-signed-up students have no way into a class). Invite emails need SES
+working (§3b).
+
 ## 8. Keep it awake, and keep an eye on it (plan O6)
 - **Render Free** sleeps after 15 idle minutes and takes about a minute to wake. **Supabase Free** pauses after a week without activity.
 - **Keep-alive:** a free external uptime monitor (for example UptimeRobot or cron-job.org) calling `GET /health/ready` every 14 minutes keeps both awake and records uptime. That's about 3,100 requests a month, the minimum that works.
@@ -137,6 +185,7 @@ The restore upserts every row; generated index columns are recomputed.
 6. Send one message on `/contact` and one on `/request-a-pilot`: both arrive in `CONTACT_INBOX` (§3b).
 
 ## Rollback
+- Class codes only: see §7b (one switch).
 - Set `deployment: aws` in `config/app.yaml`.
 - Point the web build back with the next Netlify deploy, or use the AWS-hosted web app.
 - Set the grader's `DatabaseProvider=dynamodb`.

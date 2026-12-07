@@ -40,6 +40,8 @@ export function tableDefinitions({ assignmentIndex = true } = {}) {
     { name: t.settings, keys: [['setting_key', 'HASH']] },
     { name: t.invites, keys: [['token', 'HASH']] },
     { name: t.analytics, keys: [['metric_key', 'HASH']] },
+    // Class join codes (backend/CLASS_CODE_PLAN.md). Needed on DynamoDB before features.classCodes is on there.
+    { name: t.classes, keys: [['class_name', 'HASH']], gsis: [gsi('join_code-index', 'join_code')] },
   ]
   return defs.map(({ name, keys, gsis = [] }) => {
     const attrs = new Set([...keys.map(([k]) => k), ...gsis.map((g) => g.KeySchema[0].AttributeName)])

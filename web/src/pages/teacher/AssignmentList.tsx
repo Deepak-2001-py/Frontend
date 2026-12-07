@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import ClassCodesPanel from '../../components/ClassCodesPanel'
 import WorkflowPage from '../../components/WorkflowPage'
 import { Card, EmptyState, LoadError, PageHeader, Pill, Spinner, StatusPill } from '../../components/ui'
 import { useAsync } from '../../hooks/useAsync'
@@ -43,6 +44,7 @@ export default function AssignmentList() {
           </Link>
         }
       />
+      <ClassCodesPanel />
       <div className="ga-tabs">
         {FILTERS.map((f) => (
           <button key={f.key} type="button" className={`ga-tab${filter === f.key ? ' is-active' : ''}`} onClick={() => setFilter(f.key)}>

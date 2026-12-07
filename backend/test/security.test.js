@@ -181,13 +181,52 @@ describe('accounts', () => {
   })
 
   test("an invited student's account records the invite's class", async () => {
-    const before = sentMail.length
-    const invitees = [{ email: 'news@x.edu', name: 'New Student', role: 'student', className: 'PHY-204' }]
-    assert.equal((await post('/admin', { operation: 'inviteUsers', invitees }, { token: tok('admin@x.edu') }))[0], 200)
-    const link = sentMail.slice(before)[0].html.match(/href="([^"]+)"/)[1]
-    const token = new URL(link.replace(/&amp;/g, '&')).searchParams.get('token')
-    assert.equal((await post('/admin', { operation: 'completeFirstLogin', token, password: 'Welcome123' }))[0], 200)
-    assert.deepEqual((await table(config.tables.users).get({ email: 'news@x.edu' })).classes, ['PHY-204'])
+    const saved = config.app.features.invites
+    config.app.features.invites = true
+    try {
+      const before = sentMail.length
+      const invitees = [{ email: 'news@x.edu', name: 'New Student', role: 'student', className: 'PHY-204' }]
+      assert.equal((await post('/admin', { operation: 'inviteUsers', invitees }, { token: tok('admin@x.edu') }))[0], 200)
+      const link = sentMail.slice(before)[0].html.match(/href="([^"]+)"/)[1]
+      const token = new URL(link.replace(/&amp;/g, '&')).searchParams.get('token')
+      assert.equal((await post('/admin', { operation: 'completeFirstLogin', token, password: 'Welcome123' }))[0], 200)
+      assert.deepEqual((await table(config.tables.users).get({ email: 'news@x.edu' })).classes, ['PHY-204'])
+    } finally {
+      config.app.features.invites = saved
+    }
+  })
+
+  test('features.invites off: student invites are refused, teacher invites still work, pending ones wait', async () => {
+    const saved = config.app.features.invites
+    const admin = { token: tok('admin@x.edu') }
+    try {
+      // A student invite made while the switch was on…
+      config.app.features.invites = true
+      const before = sentMail.length
+      const invite = (email, role, extra = {}) => post('/admin', { operation: 'inviteUsers', invitees: [{ email, name: 'N', role, ...extra }] }, admin)
+      assert.equal((await invite('pend@x.edu', 'student', { className: 'PHY' }))[0], 200)
+      const link = sentMail.slice(before)[0].html.match(/href="([^"]+)"/)[1]
+      const token = new URL(link.replace(/&amp;/g, '&')).searchParams.get('token')
+
+      config.app.features.invites = false
+      // …can't be opened or completed while it is off,
+      const [detailStatus, detail] = await post('/admin', { operation: 'getInviteDetails', token })
+      assert.equal(detailStatus, 403)
+      assert.match(detail.message ?? detail.error ?? '', /class code/)
+      assert.equal((await post('/admin', { operation: 'completeFirstLogin', token, password: 'Welcome123' }))[0], 403)
+      assert.equal(await table(config.tables.users).get({ email: 'pend@x.edu' }), undefined)
+      // new student invites are refused (the default role is student too), teacher invites are not.
+      assert.equal((await invite('s2@x.edu', 'student'))[0], 403)
+      assert.equal((await post('/admin', { operation: 'inviteUsers', invitees: [{ email: 's3@x.edu', name: 'N' }] }, admin))[0], 403)
+      assert.equal((await invite('t2@x.edu', 'teacher'))[0], 200)
+
+      // Back on: the pending student invite works again.
+      config.app.features.invites = true
+      assert.equal((await post('/admin', { operation: 'completeFirstLogin', token, password: 'Welcome123' }))[0], 200)
+      assert.deepEqual((await table(config.tables.users).get({ email: 'pend@x.edu' })).classes, ['PHY'])
+    } finally {
+      config.app.features.invites = saved
+    }
   })
 
   test('an invited teacher gets a working app account', async () => {

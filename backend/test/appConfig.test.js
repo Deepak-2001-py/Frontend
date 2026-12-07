@@ -106,3 +106,45 @@ describe('config/app.yaml deployment switch', () => {
     assert.match(validateAppConfig(doc, 'production').deployment.warnings[0], /use secrets: env off AWS/)
   })
 })
+
+describe('config/app.yaml feature switches (backend/CLASS_CODE_PLAN.md §1.6)', () => {
+  test('shipped: hybrid has class codes on and student invites off; aws keeps invites', () => {
+    const doc = shipped()
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false })
+    doc.deployment = 'hybrid'
+    for (const mode of ['development', 'test', 'production']) {
+      // Features follow the selected target in EVERY mode (unlike providers), so dev, tests and the web agree.
+      assert.deepEqual(validateAppConfig(doc, mode).features, { invites: false, classCodes: true }, mode)
+    }
+  })
+
+  test('a target without features keeps today\'s behaviour', () => {
+    const doc = shipped()
+    delete doc.deployments.aws.features
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false })
+    delete doc.deployments
+    delete doc.deployment
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false })
+  })
+
+  test('mistakes in the switches stop startup, in any target', () => {
+    fails((d) => (d.deployments.hybrid.features.classcodes = true), /features\.classcodes: unknown feature/)
+    fails((d) => (d.deployments.hybrid.features.invites = 'no'), /features\.invites must be true or false/)
+    fails((d) => (d.deployments.aws.features = ['invites']), /deployments\.aws\.features must be a mapping/)
+  })
+
+  test('both off while students can sign themselves up gets a warning', () => {
+    const doc = shipped()
+    doc.deployment = 'hybrid'
+    doc.deployments.hybrid.features = { invites: false, classCodes: false }
+    assert.match(validateAppConfig(doc, 'production').deployment.warnings.join('\n'), /self-signed-up students have no way into a class/)
+    doc.deployments.hybrid.features.classCodes = true
+    assert.deepEqual(validateAppConfig(doc, 'production').deployment.warnings, [])
+  })
+
+  test('the class-code operations are registered for the right roles only', () => {
+    fails((d) => (d.permissions.workflow.joinClass = ['teacher']), /joinClass: teacher can't be given this/)
+    fails((d) => (d.permissions.workflow.listClassCodes = ['student']), /listClassCodes: student can't be given this/)
+    fails((d) => delete d.permissions.workflow.regenerateClassCode, /regenerateClassCode is missing/)
+  })
+})

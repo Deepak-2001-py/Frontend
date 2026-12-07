@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import ClassCodesPanel from '../../components/ClassCodesPanel'
 import WorkflowPage from '../../components/WorkflowPage'
+import { FEATURES } from '../../config'
 import { AppHero, AppStat, Panel, Stagger } from '../../components/app/AppKit'
 import { EmptyState, GradePill, LoadError, Pill, ProgressBar, Spinner } from '../../components/ui'
 import { useAsync } from '../../hooks/useAsync'
@@ -49,6 +51,7 @@ export default function Students() {
         <AppStat icon="schedule" label="Late submissions" value={has ? all.reduce((n, s) => n + s.late, 0) : null} tone="warn" />
       </Stagger>
 
+      <ClassCodesPanel />
       {data.error && <LoadError error={data.error} onRetry={() => data.reload()} />}
       {data.loading && !has && <Spinner label="Loading students…" />}
       {has && (
@@ -65,7 +68,7 @@ export default function Students() {
               At risk only
             </button>
           </div>
-          {shown.length === 0 && <EmptyState title="No students match">{all.length ? 'Try clearing the filters.' : 'Students appear once they join a class or submit work.'}</EmptyState>}
+          {shown.length === 0 && <EmptyState title="No students match">{all.length ? 'Try clearing the filters.' : FEATURES.classCodes ? 'Share your class code (above) so students can join.' : 'Students appear once they join a class or submit work.'}</EmptyState>}
           {shown.length > 0 && (
             <div className="ga-table-wrap">
               <table className="ga-table">

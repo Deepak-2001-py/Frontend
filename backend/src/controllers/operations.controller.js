@@ -2,6 +2,7 @@
 // /correctanswer, /updatedb, /workflow): POST {"operation": "...", ...payload}
 // with a bearer token. Authentication runs before the operation is checked,
 // as in the Python handlers.
+import { clientIp } from '../lib/clientIp.js'
 import { badRequest } from '../lib/errors.js'
 import { requirePermission } from '../lib/permissions.js'
 import { authenticate } from '../middleware/auth.js'
@@ -16,6 +17,7 @@ export function operationsController(operations, { area, internalMessage = 'Inte
     const fn = typeof op === 'string' && Object.hasOwn(operations, op) ? operations[op] : null
     if (!fn) throw badRequest(invalidMessage)
     requirePermission(area, op, caller.role)
-    return fn(body, caller)
+    // The caller's address, for per-IP limits (class-code joins); never trusted on its own.
+    return fn(body, { ...caller, client: clientIp(req) })
   }, internalMessage)
 }

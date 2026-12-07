@@ -18,6 +18,7 @@ import {
   startGrading,
 } from './assignments.js'
 import { askAssistant } from './assistant.js'
+import { joinClass, listClassCodes, listMyClasses, regenerateClassCode } from './classCodes.js'
 import { acceptFlagged, getGradingRun, listFlagged, listSubmissions, publishGrades, remindStudent } from './grading.js'
 import { getGradingQueue, getTeacherAnalytics, getTeacherSettings, listStudents, updateTeacherSettings } from './insights.js'
 import { getProgress, listStudentAssignments, requestRecheck } from './student.js'
@@ -54,4 +55,9 @@ export const operations = {
   postAnnouncement,
   listAnnouncements,
   deleteAnnouncement,
+  // Class join codes (backend/CLASS_CODE_PLAN.md; off unless app.yaml features.classCodes)
+  listClassCodes,
+  regenerateClassCode,
+  joinClass,
+  listMyClasses,
 }

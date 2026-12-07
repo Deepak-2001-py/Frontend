@@ -25,8 +25,8 @@ import { SCHEMA, specForTableName } from './tables.js'
 
 /** SQL files for a fresh database, in order. 003 and 005 need Supabase's roles, so PGlite skips them. */
 export const SQL_DIR = path.join(config.root, 'sql')
-export const SCHEMA_FILES = ['001_schema.sql', '002_pipeline_api.sql', '004_qp_parse.sql', '006_solution_parse.sql']
-export const SUPABASE_ONLY_FILES = ['003_supabase_access.sql', '005_qp_parse_access.sql', '007_solution_parse_access.sql']
+export const SCHEMA_FILES = ['001_schema.sql', '002_pipeline_api.sql', '004_qp_parse.sql', '006_solution_parse.sql', '008_class_codes.sql']
+export const SUPABASE_ONLY_FILES = ['003_supabase_access.sql', '005_qp_parse_access.sql', '007_solution_parse_access.sql', '009_class_codes_access.sql']
 
 let db // { query(sql, params) → rows, exec(sql), transaction(fn), close() }
 
