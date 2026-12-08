@@ -67,6 +67,7 @@ ses:SendEmail as configured.
 import datetime
 import json
 import os
+import re
 import uuid
 from decimal import Decimal
 
@@ -625,6 +626,8 @@ def start_grading(body, caller):
     item = _load_assignment(assignment_id, caller)
     if item.get('qp_status') != 'rubric_reviewed':
         raise ApiError(409, 'Approve the rubric before grading starts.')
+    # Only after the due date, and only when a paper is ready: otherwise nothing changes.
+    _grading_gate(item, _readiness(item))
     by_student = _grading_rows(item)
     triggered = 0
     # Read but not all reviewed: not graded now, but counted so the teacher is told (same as Node).
@@ -1405,6 +1408,106 @@ def _invoke_self(payload):
 CLASS_CODES_OFF = 'Class codes are turned off on this server.'
 
 
+# --- Grading opens only after the due date (same as backend/src/services/workflow/dueDates.js) ---
+
+_DAY = re.compile(r'^(\d{4})-(\d{2})-(\d{2})$')
+
+
+def _school_today(at=None):
+    """Today's date (YYYY-MM-DD) at app.yaml schedule.utcOffset (India +05:30)."""
+    sign, hh, mm = config.schedule_utc_offset()[0], int(config.schedule_utc_offset()[1:3]), int(config.schedule_utc_offset()[4:6])
+    offset = datetime.timedelta(hours=hh, minutes=mm) * (-1 if sign == '-' else 1)
+    now = at or datetime.datetime.now(datetime.timezone.utc)
+    return (now + offset).date().isoformat()
+
+
+def _due_day(value):
+    """A real calendar day 'YYYY-MM-DD' (or the date part of an ISO timestamp), else None."""
+    text = str(value if value is not None else '')[:10]
+    if not _DAY.match(text):
+        return None
+    try:
+        return datetime.date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def _due_state(item, today=None):
+    """{'due_on', 'state': 'none' | 'open' | 'passed', 'opens_on'}; 'open' = students can still submit."""
+    day = _due_day(item.get('due_at')) if item.get('due_at') else None
+    if not day:
+        return {'due_on': None, 'state': 'none', 'opens_on': None}
+    today = today or _school_today()
+    opens = (datetime.date.fromisoformat(day) + datetime.timedelta(days=1)).isoformat()
+    return {'due_on': day, 'state': 'passed' if today > day else 'open', 'opens_on': opens}
+
+
+def _readiness(item):
+    users = _users_by_id()
+    by_student = _grading_rows(item, users)
+    ready = waiting = graded = 0
+    for entry in by_student.values():
+        status = _derived_status(entry)
+        if status == 'corrected':
+            ready += 1
+        elif status == 'ocr_done':
+            waiting += 1
+        elif entry['summary'] is not None:
+            graded += 1
+    enrolled = [u['user_id'] for u in _enrolled_students(item, users)]
+    not_submitted = len([sid for sid in enrolled if sid not in by_student])
+    return {'ready': ready, 'waiting': waiting, 'graded': graded, 'not_submitted': not_submitted, 'enrolled': len(enrolled)}
+
+
+def _grading_gate(item, counts, today=None):
+    due = _due_state(item, today)
+    if due['state'] == 'none':
+        raise ApiError(409, 'Set a due date first. Grading opens the day after it.')
+    if due['state'] == 'open':
+        raise ApiError(409, f"Grading opens on {due['opens_on']}, after the due date ({due['due_on']}).")
+    if counts['ready'] == 0:
+        raise ApiError(409, f"No papers are ready to grade yet ({counts['waiting']} still reviewing their answers, "
+                            f"{counts['not_submitted']} not submitted). Nothing was started.")
+
+
+def get_grading_readiness(body, caller):
+    _require(caller, 'teacher', 'admin')
+    (assignment_id,) = _required(body, 'assignment_id')
+    item = _load_assignment(assignment_id, caller)
+    due = _due_state(item)
+    counts = _readiness(item)
+    try:
+        _grading_gate(item, counts)
+        blocked = None
+    except ApiError as e:
+        blocked = e.message
+    return {'assignment_id': assignment_id, **due, 'utc_offset': config.schedule_utc_offset(), 'today': _school_today(),
+            **counts, 'can_start': blocked is None, 'blocked_reason': blocked}
+
+
+def set_due_date(body, caller):
+    _require(caller, 'teacher', 'admin')
+    (assignment_id,) = _required(body, 'assignment_id')
+    value = body.get('due_at')
+    day = _due_day(value)
+    if not day or not isinstance(value, str) or len(value) != 10:
+        raise ApiError(400, 'due_at must be a date like 2026-12-31.')
+    if day < '2000-01-01' or day > '2100-12-31':
+        raise ApiError(400, 'That due date is out of range.')
+    item = _load_assignment(assignment_id, caller)
+    previous = str(item['due_at']) if item.get('due_at') else None
+    if previous == day:
+        return {'assignment_id': assignment_id, **_due_state({'due_at': day}), 'changed': False}
+    at = _now()
+    history = (list(item.get('due_at_history') or []) + [{'from': previous, 'to': day, 'by': caller['user_id'], 'at': at}])[-20:]
+    assignments_table.update_item(
+        Key={'assignment_id': assignment_id},
+        UpdateExpression='SET due_at = :d, due_at_history = :h, due_changed_at = :t, due_changed_by = :u',
+        ExpressionAttributeValues={':d': day, ':h': _to_dynamo(history), ':t': at, ':u': caller['user_id']},
+    )
+    return {'assignment_id': assignment_id, **_due_state({'due_at': day}), 'changed': True}
+
+
 def _class_codes_not_here(body, caller):
     raise ApiError(403, CLASS_CODES_OFF)
 
@@ -1445,6 +1548,8 @@ OPERATIONS = {
     'regenerateClassCode': _class_codes_not_here,
     'joinClass': _class_codes_not_here,
     'listMyClasses': _class_codes_not_here,
+    'getGradingReadiness': get_grading_readiness,
+    'setDueDate': set_due_date,
 }
 
 

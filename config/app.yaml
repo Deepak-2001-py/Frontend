@@ -81,6 +81,14 @@ api:
 pages:
   firstLogin: /first-login           # invite emails link here (urls.<env>.web + this + ?token=...)
 
+# ---------------------------------------------------------------------------
+#  The school's clock for due dates
+# ---------------------------------------------------------------------------
+#  A due date has no time: it is over at midnight (end of that day) at this UTC offset, and only
+#  then can a teacher start grading. India has no daylight saving, so a fixed offset is exact.
+schedule:
+  utcOffset: "+05:30"                # India Standard Time
+
 
 # ---------------------------------------------------------------------------
 #  Roles and how each one can join
@@ -175,6 +183,9 @@ permissions:
     updateTeacherSettings: [teacher, admin]
     postAnnouncement: [teacher, admin]
     deleteAnnouncement: [teacher, admin]
+    # Grading opens only after the due date (schedule.utcOffset): readiness and due-date changes
+    getGradingReadiness: [teacher, admin]
+    setDueDate: [teacher, admin]
     # Class join codes (only while features.classCodes is on; backend/CLASS_CODE_PLAN.md)
     listClassCodes: [teacher, admin]
     regenerateClassCode: [teacher, admin]

@@ -228,6 +228,31 @@ export const reparseSolution = (assignmentId: string) =>
 export const approveRubric = (assignmentId: string, rubric: RubricItem[]) =>
   workflowRequest<{ qp_status?: QpStatus }>('approveRubric', { assignment_id: assignmentId, rubric })
 
+/** What Start grading would do now (never cached: it depends on the clock and on students). */
+export interface GradingReadiness {
+  assignment_id: string
+  /** The due day (YYYY-MM-DD) or null; state: none (no due date) | open (students can still submit) | passed. */
+  due_on: string | null
+  state: 'none' | 'open' | 'passed'
+  /** The day grading opens: the day after the due date, on the school's clock (utc_offset). */
+  opens_on: string | null
+  utc_offset: string
+  today: string
+  ready: number
+  waiting: number
+  graded: number
+  not_submitted: number
+  enrolled: number
+  can_start: boolean
+  blocked_reason: string | null
+}
+
+export const getGradingReadiness = (assignmentId: string) =>
+  workflowRequest<GradingReadiness>('getGradingReadiness', { assignment_id: assignmentId })
+
+export const setDueDate = (assignmentId: string, dueAt: string) =>
+  workflowRequest<{ due_on: string; state: string; opens_on: string; changed: boolean }>('setDueDate', { assignment_id: assignmentId, due_at: dueAt })
+
 export const startGrading = (assignmentId: string) =>
   // waiting: students whose answers are read but not all reviewed yet (not graded by this start).
   workflowRequest<{ ok: boolean; triggered?: number; waiting?: number }>('startGrading', { assignment_id: assignmentId })

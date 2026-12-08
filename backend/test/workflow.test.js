@@ -145,6 +145,25 @@ for (const assignmentIndex of [false, true]) {
       ;[, res] = await call('t@x.edu', 'approveRubric', { assignment_id: a.assignment_id, rubric: rub.rubric })
       assert.equal(res.qp_status, 'rubric_reviewed')
 
+      // Grading opens only after the due date (2030-01-01 here): locked until the day after.
+      let [gs, gate] = await call('t@x.edu', 'startGrading', { assignment_id: a.assignment_id })
+      assert.deepEqual([gs, gate.error], [409, 'Grading opens on 2030-01-02, after the due date (2030-01-01).'])
+      let [, ready] = await call('t@x.edu', 'getGradingReadiness', { assignment_id: a.assignment_id })
+      assert.equal(ready.state, 'open')
+      assert.equal(ready.can_start, false)
+      assert.deepEqual([ready.ready, ready.waiting, ready.not_submitted], [1, 1, 1]) // S1 reviewed, S2 reviewing, S3 nothing
+      assert.equal((await call('t@x.edu', 'setDueDate', { assignment_id: a.assignment_id, due_at: '2099-01-31' }))[0], 200)
+      ;[gs, gate] = await call('t@x.edu', 'startGrading', { assignment_id: a.assignment_id })
+      assert.deepEqual([gs, gate.error], [409, 'Grading opens on 2099-02-01, after the due date (2099-01-31).'])
+      assert.equal((await call('t@x.edu', 'setDueDate', { assignment_id: a.assignment_id, due_at: '31/01/2099' }))[0], 400)
+      assert.equal((await call('a@x.edu', 'setDueDate', { assignment_id: a.assignment_id, due_at: '2020-01-01' }))[0], 403)
+      let [, moved] = await call('t@x.edu', 'setDueDate', { assignment_id: a.assignment_id, due_at: '2020-01-01' })
+      assert.deepEqual([moved.state, moved.changed], ['passed', true])
+      ;[, ready] = await call('t@x.edu', 'getGradingReadiness', { assignment_id: a.assignment_id })
+      assert.equal(ready.can_start, true)
+      const [, viewed] = await call('t@x.edu', 'getAssignment', { assignment_id: a.assignment_id })
+      assert.deepEqual(viewed.due_at_history.map((h) => [h.from, h.to]), [['2030-01-01', '2099-01-31'], ['2099-01-31', '2020-01-01']])
+
       ;[, res] = await call('t@x.edu', 'startGrading', { assignment_id: a.assignment_id })
       assert.equal(res.triggered, 1) // only S1 has confirmed answers
       assert.equal(res.waiting, 1) // S2's answers are read but not all reviewed: counted, so the teacher is told
@@ -207,8 +226,10 @@ for (const assignmentIndex of [false, true]) {
       assert.equal(lst.assignments[0].grades_status, 'published')
       assert.ok(!('rubric' in lst.assignments[0]))
 
-      // Starting grading again after publishing doesn't un-publish the assignment.
-      assert.equal((await call('t@x.edu', 'startGrading', { assignment_id: a.assignment_id }))[0], 200)
+      // Pressing Start grading again with nothing new ready changes nothing (the assignment stays published).
+      const [again, why] = await call('t@x.edu', 'startGrading', { assignment_id: a.assignment_id })
+      assert.equal(again, 409)
+      assert.match(why.error, /^No papers are ready to grade yet \(1 still reviewing their answers, \d+ not submitted\)\. Nothing was started\.$/)
       assert.equal((await call('t@x.edu', 'getAssignment', { assignment_id: a.assignment_id }))[1].grades_status, 'published')
     })
 

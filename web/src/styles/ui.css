@@ -658,3 +658,13 @@
 @media (max-width: 900px) {
   .page-workflow .app-shell { flex-direction: column; }
 }
+
+/* Grading readiness (components/GradingReadinessPanel.tsx): due date, who's ready, guarded start. */
+.ga-readiness { display: flex; flex-direction: column; gap: 10px; }
+.ga-readiness-due { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.5; }
+.ga-readiness-due .material-icons { font-size: 18px; color: var(--text-muted, #64748b); margin-top: 2px; }
+.ga-readiness-due .ga-btn { margin-left: 6px; vertical-align: baseline; }
+.ga-readiness-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ga-readiness-confirm { border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 10px; padding: 12px; background: var(--surface-page, #f8fafc); }
+.ga-readiness-confirm p { margin: 0 0 10px; font-size: 14px; }
+.ga-readiness-why { margin: 0; font-size: 13px; }

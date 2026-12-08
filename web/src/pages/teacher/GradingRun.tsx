@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import AlertStack from '../../components/AlertStack'
+import GradingReadinessPanel from '../../components/GradingReadinessPanel'
 import WorkflowPage from '../../components/WorkflowPage'
 import { Card, EmptyState, GradeDistribution, LoadError, Notice, PageHeader, Pill, ProgressBar, Spinner, StatTile, StatusPill, StepProgress } from '../../components/ui'
 import { useAlerts } from '../../hooks/useAlerts'
@@ -125,6 +126,19 @@ export default function GradingRun() {
               <StatTile label="Waiting on students" value={queued} note="not submitted or OCR not confirmed" />
               <StatTile label="Low confidence" value={openFlags.length} tone="warning" />
             </div>
+          </Card>
+
+          <Card title="Grade new papers">
+            <p className="ga-muted">Papers that became ready after grading started (late or just reviewed) are graded here.</p>
+            <GradingReadinessPanel
+              assignmentId={id}
+              startLabel="Grade new papers"
+              onStarted={(started) => {
+                show(`Grading ${started.triggered} paper${started.triggered === 1 ? '' : 's'}.`, 'success')
+                run.reload()
+              }}
+              onError={(m) => show(m, 'danger')}
+            />
           </Card>
 
           <div className="ga-grid-2">

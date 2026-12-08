@@ -221,6 +221,7 @@ describe('Start grading sends no answers, and the version only when the file was
     setGradingSender(async (m) => jobs.push(JSON.parse(m.MessageBody)))
     try {
       const a = await putAssignment('K-grade', {
+        due_at: '2020-01-01', // grading opens only after the due date
         qp_status: 'rubric_reviewed', rubric_version: 3, rubric_file_written: true,
         rubric: [{ question_number: '1', title: 't', max_marks: 2, criteria: 'c', standard_answer: 'secret answer' }],
       })
@@ -233,6 +234,7 @@ describe('Start grading sends no answers, and the version only when the file was
       assert.deepEqual(jobs[0].rubric, [{ question_number: '1', title: 't', max_marks: 2, criteria: 'c' }])
 
       await putAssignment('K-grade', {
+        due_at: '2020-01-01',
         qp_status: 'rubric_reviewed', rubric_version: 3, rubric_file_written: false,
         rubric: [{ question_number: '1', title: 't', max_marks: 2, criteria: 'c' }],
       })

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import AlertStack from '../../components/AlertStack'
+import GradingReadinessPanel from '../../components/GradingReadinessPanel'
 import WorkflowPage from '../../components/WorkflowPage'
 import { FEATURES } from '../../config'
 import FileDrop from '../../components/ui/FileDrop'
@@ -25,7 +26,6 @@ import {
   reparseQuestionPaper,
   reparseSolution,
   setGradingMethod,
-  startGrading,
   type Assignment,
   type GradingMethod,
   type ParsedQuestion,
@@ -1047,7 +1047,6 @@ function VerifyStep({
   const rubric = useAsync((force) => getRubric(assignment.assignment_id, force), [assignment.assignment_id])
   const codes = useAsync((force) => (FEATURES.classCodes ? listClassCodes(force) : Promise.resolve([])), [])
   const classCode = (codes.data ?? []).find((c) => c.class_name === assignment.class_name)
-  const [busy, setBusy] = useState(false)
   const rubricTotal = (rubric.data?.rubric ?? []).reduce((s, r) => s + toNumber(r.max_marks), 0)
   const status = assignment.qp_status
 
@@ -1102,17 +1101,7 @@ function VerifyStep({
   const done = items.filter((i) => i.ok).length
   const ready = done === items.length
 
-  async function start() {
-    setBusy(true)
-    try {
-      const res = await startGrading(assignment.assignment_id)
-      onStarted({ triggered: res?.triggered ?? 0, waiting: res?.waiting ?? 0 })
-    } catch (err) {
-      onError(`Couldn't start grading: ${(err as Error).message}`)
-    } finally {
-      setBusy(false)
-    }
-  }
+
 
   return (
     <div className="ga-grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)' }}>
@@ -1147,11 +1136,16 @@ function VerifyStep({
         <p className="ga-muted">
           {done} of {items.length} items confirmed
         </p>
-        <button type="button" className="ga-btn ga-btn-primary" style={{ width: '100%' }} disabled={!ready || busy} onClick={start}>
-          {busy ? 'Starting…' : 'Confirm & start grading'}
-        </button>
+        <GradingReadinessPanel
+          assignmentId={assignment.assignment_id}
+          setupReady={ready}
+          startLabel="Confirm & start grading"
+          onStarted={onStarted}
+          onError={onError}
+        />
         <p className="ga-muted" style={{ marginTop: 12 }}>
-          Students' answers grade as soon as they confirm their OCR — nobody waits on anyone.
+          Only papers whose answers the student has fully reviewed are graded. Late papers can be graded later from the
+          Grading run page.
         </p>
       </Card>
     </div>

@@ -318,3 +318,13 @@ Tests: `tests/test_pipeline_jsonifier.py` (7 new). Deploy: `deploy/AWS_CONSOLE_P
   used only graded students' summary rows; they now use every student with rows on the paper, and the
   same cleaned text goes to the stored paper and every copy.
 
+## 14. Update: grading opens only after the due date (2026-12-08)
+
+`startGrading` now refuses (409, nothing changes) unless: the assignment has a due date (`Set a due date
+first...`), that day is over at midnight on the school's clock (`config/app.yaml schedule.utcOffset`,
+`+05:30`), and at least one paper is ready (all answers reviewed). New ops (both servers):
+`getGradingReadiness` (due state, ready / still reviewing / graded / not submitted, `can_start`,
+`blocked_reason`) and `setDueDate` (YYYY-MM-DD; history kept in `due_at_history`). The web's Verify step
+and Grading run page share `GradingReadinessPanel` (change the due date, see counts, confirm when some
+students haven't finished, "Grade new papers" for late ones).
+

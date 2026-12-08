@@ -43,6 +43,7 @@ export const SUPPORTED = {
         'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',
         'postAnnouncement', 'deleteAnnouncement',
         'listClassCodes', 'regenerateClassCode',
+        'getGradingReadiness', 'setDueDate',
       ].map((op) => [op, TEACHERS]),
     ),
     listStudentAssignments: [S],
@@ -205,6 +206,13 @@ export function validateAppConfig(raw, mode) {
   const pages = isObject(doc.pages) ? doc.pages : {}
   if (!isPath(pages.firstLogin)) problems.push('pages.firstLogin must be a path starting with "/"')
 
+  // schedule: the school's clock for due dates (a due date is over at midnight here)
+  const schedule = { utcOffset: '+05:30', ...(isObject(doc.schedule) ? doc.schedule : {}) }
+  if (doc.schedule !== undefined && !isObject(doc.schedule)) problems.push('schedule must be a mapping')
+  if (!/^[+-](0\d|1[0-4]):[0-5]\d$/.test(String(schedule.utcOffset))) {
+    problems.push(`schedule.utcOffset must look like +05:30 or -04:00 (got ${JSON.stringify(schedule.utcOffset)})`)
+  }
+
   // roles
   const roles = isObject(doc.roles) ? doc.roles : {}
   for (const name of Object.keys(roles)) {
@@ -265,6 +273,7 @@ export function validateAppConfig(raw, mode) {
     roles,
     permissions,
     features: { ...deployment.features },
+    schedule: { utcOffset: String(schedule.utcOffset) },
     deployment: { name: deployment.name, providers: deployment.providers, features: { ...deployment.features }, warnings },
   }
 }

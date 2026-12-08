@@ -152,8 +152,18 @@ def test_full_teacher_and_student_flow(wf):
     code, res = call(wf, 't@x.edu', 'approveRubric', assignment_id=a['assignment_id'], rubric=rub['rubric'])
     assert res['qp_status'] == 'rubric_reviewed'
 
+    # Grading opens only after the due date (2030-01-01 here); same messages as Node's workflow.test.js.
+    code, res = call(wf, 't@x.edu', 'startGrading', assignment_id=a['assignment_id'])
+    assert (code, res['error']) == (409, 'Grading opens on 2030-01-02, after the due date (2030-01-01).')
+    code, ready = call(wf, 't@x.edu', 'getGradingReadiness', assignment_id=a['assignment_id'])
+    assert (ready['state'], ready['can_start'], ready['ready'], ready['waiting']) == ('open', False, 1, 1)
+    assert call(wf, 't@x.edu', 'setDueDate', assignment_id=a['assignment_id'], due_at='31/01/2099')[0] == 400
+    code, moved = call(wf, 't@x.edu', 'setDueDate', assignment_id=a['assignment_id'], due_at='2020-01-01')
+    assert (code, moved['state'], moved['changed']) == (200, 'passed', True)
+
     code, res = call(wf, 't@x.edu', 'startGrading', assignment_id=a['assignment_id'])
     assert res['triggered'] == 1  # only S1 has confirmed answers
+    assert res['waiting'] == 1  # S2 is still reviewing
 
     code, run = call(wf, 't@x.edu', 'getGradingRun', assignment_id=a['assignment_id'])
     status = {s['student_id']: s['status'] for s in run['submissions']}
@@ -195,8 +205,9 @@ def test_full_teacher_and_student_flow(wf):
     code, lst = call(wf, 't@x.edu', 'listAssignments')
     assert lst['assignments'][0]['grades_status'] == 'published' and 'rubric' not in lst['assignments'][0]
 
-    # Starting grading again after publishing doesn't un-publish the assignment.
-    assert call(wf, 't@x.edu', 'startGrading', assignment_id=a['assignment_id'])[0] == 200
+    # Pressing Start grading again with nothing new ready changes nothing (the assignment stays published).
+    code, why = call(wf, 't@x.edu', 'startGrading', assignment_id=a['assignment_id'])
+    assert code == 409 and why['error'].startswith('No papers are ready to grade yet (1 still reviewing their answers')
     assert call(wf, 't@x.edu', 'getAssignment', assignment_id=a['assignment_id'])[1]['grades_status'] == 'published'
 
 

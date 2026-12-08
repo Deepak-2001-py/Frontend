@@ -29,6 +29,7 @@ import {
   userSettings,
   usersById,
 } from './context.js'
+import { gradingGate, readiness } from './dueDates.js'
 import { marksComplete, totalMarks, writeSchemaFiles } from './qpSchema.js'
 import {
   MAX_ANSWER,
@@ -387,6 +388,8 @@ export async function startGrading(body, caller) {
   const [assignmentId] = required(body, 'assignment_id')
   const item = await loadAssignment(assignmentId, caller)
   if (item.qp_status !== 'rubric_reviewed') throw conflict('Approve the rubric before grading starts.')
+  // Only after the due date, and only when a paper is ready: otherwise nothing changes (dueDates.js).
+  gradingGate(item, await readiness(item))
   const byStudent = await gradingRows(item)
   let triggered = 0
   // Students whose answers are read but not all reviewed yet: not graded now, but counted, so the

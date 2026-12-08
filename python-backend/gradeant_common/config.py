@@ -6,6 +6,7 @@ Lambda environment variables works for either implementation.
 app.yaml lookup (first that exists): APP_CONFIG_FILE, <layer>/config/app.yaml
 (packaged copy), <repo>/config/app.yaml (source checkout).
 """
+import re
 import functools
 import os
 
@@ -38,7 +39,8 @@ SUPPORTED = {
             'listFlagged', 'acceptFlagged', 'publishGrades', 'remindStudent', 'askAssistant', 'getGradingQueue',
             'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',
             'postAnnouncement', 'deleteAnnouncement',
-            'listClassCodes', 'regenerateClassCode')},
+            'listClassCodes', 'regenerateClassCode',
+            'getGradingReadiness', 'setDueDate')},
         'listStudentAssignments': [_S],
         'joinClass': [_S],
         'listMyClasses': [_S],
@@ -250,6 +252,17 @@ def features():
 
 def is_enabled(name):
     return features().get(name) is True
+
+
+_OFFSET = re.compile(r'^[+-](0\d|1[0-4]):[0-5]\d$')
+
+
+def schedule_utc_offset():
+    """app.yaml schedule.utcOffset ('+05:30'): a due date is over at midnight at this offset (same as Node)."""
+    value = str(((app_config().get('schedule') or {}).get('utcOffset')) or '+05:30')
+    if not _OFFSET.match(value):
+        raise RuntimeError(f'schedule.utcOffset must look like +05:30 or -04:00 (got {value!r})')
+    return value
 
 
 def database():
