@@ -6,6 +6,7 @@ import { EmptyState, GradeDistribution, GradePill, LoadError, Pill, Spinner } fr
 import { useAsync } from '../../hooks/useAsync'
 import { GRADES_STATUS_META } from '../../lib/status'
 import { getTeacherAnalytics } from '../../lib/workflow'
+import { formatDue } from '../../lib/dueDates'
 
 /** §11 Class analytics across all assignments (per-assignment drill-down lives under each assignment). */
 export default function Analytics() {
@@ -168,7 +169,7 @@ export default function Analytics() {
                           <span className="app-row-title">{u.title}</span>
                           <span className="app-row-meta">{u.class_name}</span>
                         </span>
-                        <Pill>{new Date(u.due_at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</Pill>
+                        <Pill>{formatDue(u.due_at, { weekday: 'short', day: 'numeric', month: 'short' })}</Pill>
                       </Link>
                     ))}
                   </div>

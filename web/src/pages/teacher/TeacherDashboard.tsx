@@ -10,6 +10,7 @@ import { useDisplayName } from '../../hooks/useDisplayName'
 import { isRouteMissing } from '../../lib/api'
 import { GRADES_STATUS_META } from '../../lib/status'
 import { listAssignments, type Assignment } from '../../lib/workflow'
+import { formatDue } from '../../lib/dueDates'
 
 type Stage = 'setup' | 'rubric' | 'collecting' | 'reviewing' | 'published'
 
@@ -172,7 +173,7 @@ export default function TeacherDashboard() {
                     <span className="app-row-main">
                       <span className="app-row-title">{a.title}</span>
                       <span className="app-row-meta">
-                        {[a.class_name, a.enrolled !== undefined ? `${a.submitted ?? 0}/${a.enrolled} submitted` : `${a.submitted ?? 0} submitted`, a.due_at && `due ${new Date(a.due_at).toLocaleDateString()}`]
+                        {[a.class_name, a.enrolled !== undefined ? `${a.submitted ?? 0}/${a.enrolled} submitted` : `${a.submitted ?? 0} submitted`, a.due_at && `due ${formatDue(a.due_at)}`]
                           .filter(Boolean)
                           .join(' · ')}
                       </span>

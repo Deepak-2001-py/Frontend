@@ -6,6 +6,7 @@ import { EmptyState, LoadError, Pill, ProgressBar, Spinner } from '../../compone
 import type { Tone } from '../../lib/status'
 import { useAsync } from '../../hooks/useAsync'
 import { getGradingQueue, type QueueItem, type QueueState } from '../../lib/workflow'
+import { formatDue } from '../../lib/dueDates'
 
 const STATE: Record<QueueState, { label: string; tone: Tone; icon: string; cta: string }> = {
   review: { label: 'Needs review', tone: 'warning', icon: 'flag', cta: 'Spot-check' },
@@ -94,7 +95,7 @@ export default function GradingQueue() {
                   <span className="app-row-main">
                     <span className="app-row-title">{q.title}</span>
                     <span className="app-row-meta">
-                      {[q.class_name, `${q.papers} paper${q.papers === 1 ? '' : 's'}`, q.due_at && `due ${new Date(q.due_at).toLocaleDateString()}`].filter(Boolean).join(' · ')}
+                      {[q.class_name, `${q.papers} paper${q.papers === 1 ? '' : 's'}`, q.due_at && `due ${formatDue(q.due_at)}`].filter(Boolean).join(' · ')}
                     </span>
                     {q.papers > 0 && (
                       <span className="app-meter" style={{ marginTop: 8 }}>

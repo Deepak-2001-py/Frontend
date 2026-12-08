@@ -6,6 +6,7 @@ import { Card, EmptyState, LoadError, PageHeader, Pill, Spinner, StatusPill } fr
 import { useAsync } from '../../hooks/useAsync'
 import { GRADES_STATUS_META } from '../../lib/status'
 import { listAssignments, type Assignment } from '../../lib/workflow'
+import { formatDue } from '../../lib/dueDates'
 
 type Filter = 'all' | 'draft' | 'grading' | 'published'
 
@@ -83,7 +84,7 @@ export default function AssignmentList() {
                     a.class_name,
                     a.question_count !== undefined && `${a.question_count} questions`,
                     a.total_marks !== undefined && `${a.total_marks} marks`,
-                    a.due_at && `due ${new Date(a.due_at).toLocaleDateString()}`,
+                    a.due_at && `due ${formatDue(a.due_at)}`,
                     a.enrolled !== undefined && `${a.submitted ?? 0}/${a.enrolled} submitted`,
                   ]
                     .filter(Boolean)

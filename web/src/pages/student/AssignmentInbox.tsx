@@ -6,6 +6,7 @@ import { Card, EmptyState, LoadError, PageHeader, Pill, Spinner, StatusPill } fr
 import { useAsync } from '../../hooks/useAsync'
 import { isPublished, reached, studentTimeline } from '../../lib/status'
 import { listStudentAssignments, type StudentAssignment } from '../../lib/workflow'
+import { daysUntilDue, formatDue } from '../../lib/dueDates'
 
 type Tab = 'todo' | 'submitted' | 'graded'
 
@@ -17,12 +18,12 @@ function tabOf(a: StudentAssignment): Tab {
 
 function dueLabel(due?: string) {
   if (!due) return null
-  const days = Math.ceil((new Date(due).getTime() - Date.now()) / 86_400_000)
+  const days = daysUntilDue(due) ?? 0
   const tone = days < 0 ? 'danger' : days <= 2 ? 'warning' : 'neutral'
   const text = days < 0 ? 'Overdue' : days === 0 ? 'Due today' : `Due in ${days} day${days === 1 ? '' : 's'}`
   return (
     <Pill tone={tone}>
-      {text} · {new Date(due).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}
+      {text} · {formatDue(due, { weekday: 'short', day: 'numeric', month: 'short' })}
     </Pill>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMathJax } from '../../hooks/useMathJax'
+import { mostVisibleIndex, onScrollSettled, revealChip } from '../../lib/mostVisible'
 import {
   formatTimestamp,
   getMarksStatus,
@@ -37,6 +38,10 @@ export default function QuestionViewer({ details, renderCard, initialIndex }: Pr
   // Set when the user picks a question (pill, ‹ ›, deep link) — not when
   // the row is swiped — so only those selections scroll the row.
   const scrollPending = useRef(initialIndex !== undefined)
+  /** The question picked with a pill or ‹ ›, while its card scrolls into view. */
+  const target = useRef<number | null>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
+  const pillRefs = useRef<(HTMLButtonElement | null)[]>([])
 
   useEffect(() => {
     setCurrent(initialIndex ?? -1)
@@ -48,8 +53,15 @@ export default function QuestionViewer({ details, renderCard, initialIndex }: Pr
   function goTo(index: number) {
     if (questions.length === 0) return
     scrollPending.current = true
-    setCurrent(Math.max(0, Math.min(index, questions.length - 1)))
+    const next = Math.max(0, Math.min(index, questions.length - 1))
+    target.current = next
+    setCurrent(next)
   }
+
+  // Keep the active pill visible in the path (only the path scrolls, never the card row).
+  useEffect(() => {
+    if (current >= 0) revealChip(trackRef.current, pillRefs.current[current])
+  }, [current])
 
   // Runs after the row has un-collapsed, so the card has its real position.
   useEffect(() => {
@@ -73,14 +85,33 @@ export default function QuestionViewer({ details, renderCard, initialIndex }: Pr
         entries.forEach((entry) => {
           if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
             const idx = Number((entry.target as HTMLElement).dataset.qIndex)
-            if (!Number.isNaN(idx)) setCurrent(idx)
+            // While a picked card scrolls into view, the cards it passes don't move the highlight.
+            if (!Number.isNaN(idx) && (target.current === null || idx === target.current)) setCurrent(idx)
           }
         })
       },
       { root, threshold: 0.6 },
     )
     cardRefs.current.forEach((el) => el && observer.observe(el))
-    return () => observer.disconnect()
+    // When scrolling stops, the highlight is whatever card is actually showing.
+    const off = onScrollSettled(root, () => {
+      target.current = null
+      const idx = mostVisibleIndex(root, cardRefs.current)
+      if (idx >= 0) setCurrent(idx)
+    })
+    const release = () => {
+      target.current = null
+    }
+    root.addEventListener('pointerdown', release)
+    root.addEventListener('wheel', release, { passive: true })
+    root.addEventListener('touchstart', release, { passive: true })
+    return () => {
+      observer.disconnect()
+      off()
+      root.removeEventListener('pointerdown', release)
+      root.removeEventListener('wheel', release)
+      root.removeEventListener('touchstart', release)
+    }
   }, [setKey, isOpen])
 
   // The row is as tall as its tallest card; pin it to the active card (and
@@ -110,11 +141,15 @@ export default function QuestionViewer({ details, renderCard, initialIndex }: Pr
         >
           ‹
         </button>
-        <div className="q-path-track">
+        <div className="q-path-track" ref={trackRef}>
           {questions.map((q, i) => (
             <button
               key={i}
+              ref={(el) => {
+                pillRefs.current[i] = el
+              }}
               type="button"
+              aria-current={i === current ? 'true' : undefined}
               className={`q-path-pill status-${getMarksStatus(q.marks, q.max_marks)}${i === current ? ' active' : ''}`}
               onClick={() => goTo(i)}
             >

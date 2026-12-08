@@ -12,6 +12,7 @@ import { gradesRequest, toNumber, type GradeResult } from '../../lib/grading'
 import { isPublished, reached } from '../../lib/status'
 import { formatWhen } from '../../lib/dates'
 import { listAnnouncements, listMyClasses, listStudentAssignments, type StudentAssignment } from '../../lib/workflow'
+import { daysUntilDue, formatDue } from '../../lib/dueDates'
 
 interface Result {
   a: StudentAssignment
@@ -33,7 +34,7 @@ function greeting() {
 
 function dueText(due?: string) {
   if (!due) return null
-  const days = Math.ceil((new Date(due).getTime() - Date.now()) / 86_400_000)
+  const days = daysUntilDue(due) ?? 0
   if (days < 0) return { text: 'Overdue', tone: 'danger' as const }
   if (days === 0) return { text: 'Due today', tone: 'warning' as const }
   return { text: `Due in ${days} day${days === 1 ? '' : 's'}`, tone: days <= 2 ? ('warning' as const) : ('neutral' as const) }
@@ -98,7 +99,7 @@ export default function StudentDashboard() {
         }
         text={
           next
-            ? `Next up: ${next.title}${next.due_at ? ` — due ${new Date(next.due_at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}.`
+            ? `Next up: ${next.title}${next.due_at ? ` — due ${formatDue(next.due_at, { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}.`
             : has
               ? 'Nothing due right now — check your latest feedback below.'
               : "Here's an overview of your work and feedback."

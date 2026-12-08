@@ -8,6 +8,7 @@ import { useAsync } from '../../hooks/useAsync'
 import { openAnswerSheet } from '../../lib/correction'
 import { reached } from '../../lib/status'
 import { getAssignment, listSubmissions, remindStudent, type Submission } from '../../lib/workflow'
+import { formatDue } from '../../lib/dueDates'
 
 type Filter = 'all' | 'submitted' | 'pending' | 'late'
 const isSubmitted = (s: Submission) => reached(s.status, 'answer_uploaded')
@@ -46,7 +47,7 @@ export default function Submissions() {
         back="/teacher/assignments"
         eyebrow="Submissions"
         title={a?.title ?? 'Submissions'}
-        subtitle={[a?.class_name, `${enrolled} students`, a?.due_at && `due ${new Date(a.due_at).toLocaleDateString()}`].filter(Boolean).join(' · ')}
+        subtitle={[a?.class_name, `${enrolled} students`, a?.due_at && `due ${formatDue(a.due_at)}`].filter(Boolean).join(' · ')}
         actions={
           <>
             <Link to={`/teacher/assignments/${enc}/analytics`} className="ga-btn ga-btn-secondary">

@@ -4,12 +4,13 @@ import { AppHero, AppStat, Panel, ScoreRing, Stagger, TrendChart } from '../../c
 import { EmptyState, GradePill, LoadError, Pill, ProgressBar, Spinner } from '../../components/ui'
 import { useAsync } from '../../hooks/useAsync'
 import { getProgress } from '../../lib/workflow'
+import { daysUntilDue } from '../../lib/dueDates'
 
 const short = (d?: string) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '')
 
 function dueTone(due?: string) {
   if (!due) return { text: 'No due date', tone: 'neutral' as const }
-  const days = Math.ceil((new Date(due).getTime() - Date.now()) / 86_400_000)
+  const days = daysUntilDue(due) ?? 0
   if (days < 0) return { text: 'Overdue', tone: 'danger' as const }
   if (days === 0) return { text: 'Due today', tone: 'warning' as const }
   if (days === 1) return { text: 'Due tomorrow', tone: 'warning' as const }
