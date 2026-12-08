@@ -252,6 +252,8 @@ def _users_by_id():
 
 def _enrolled_students(assignment, users):
     """Students whose Users.classes lists this assignment's class (if anyone uses `classes`)."""
+    if assignment.get('pilot') is True:  # a pilot assignment's class is only a label (PILOT_PLAN.md)
+        return []
     cls = assignment.get('class_name')
     return [u for u in users.values() if u.get('userRole') == 'student' and cls and cls in (u.get('classes') or [])]
 
@@ -332,6 +334,8 @@ def get_assignment(body, caller):
 
 def create_assignment(body, caller):
     _require(caller, 'teacher', 'admin')
+    if body.get('pilot') is True:  # pilot mode runs on the Node API only (backend/PILOT_PLAN.md O8)
+        raise ApiError(403, PILOT_OFF)
     title, class_name = _required(body, 'title', 'class_name')
     assignment_id = f"A-{uuid.uuid4().hex[:10]}"
     item = {
@@ -632,11 +636,12 @@ def start_grading(body, caller):
     triggered = 0
     # Read but not all reviewed: not graded now, but counted so the teacher is told (same as Node).
     waiting = 0
+    pilot = _pilot_active(item)  # pilot: sheets read but not saved are graded as read (same as Node)
     for student_id, entry in by_student.items():
         status = _derived_status(entry)
-        if status == 'ocr_done':
+        if status == 'ocr_done' and not pilot:
             waiting += 1
-        if status != 'corrected':
+        if status != 'corrected' and not (pilot and status == 'ocr_done'):
             continue
         _put_submission_status(assignment_id, student_id, 'grading_triggered')
         _trigger_grading(item, student_id)
@@ -812,6 +817,8 @@ def publish_grades(body, caller):
     _require(caller, 'teacher', 'admin')
     (assignment_id,) = _required(body, 'assignment_id')
     item = _load_assignment(assignment_id, caller)
+    if item.get('pilot') is True:
+        raise ApiError(409, "Pilot results aren't published to students.")
     subs, _, users = _submissions(item)
     if any(s['status'] == 'queued_for_review' for s in subs):
         raise ApiError(409, 'Clear the flagged answers before publishing.')
@@ -1462,7 +1469,17 @@ def _readiness(item):
     return {'ready': ready, 'waiting': waiting, 'graded': graded, 'not_submitted': not_submitted, 'enrolled': len(enrolled)}
 
 
+def _pilot_active(item):
+    """Pilot rules apply: a pilot assignment while features.pilot is on (same as Node pilot.js pilotActive)."""
+    return item.get('pilot') is True and config.is_enabled('pilot')
+
+
 def _grading_gate(item, counts, today=None):
+    if _pilot_active(item):  # no due date; a sheet that has been read is ready (backend/PILOT_PLAN.md)
+        if counts['ready'] + counts['waiting'] == 0:
+            raise ApiError(409, 'No answer sheets have been read yet. Upload a sheet and wait for it to be read. '
+                                'Nothing was started.')
+        return
     due = _due_state(item, today)
     if due['state'] == 'none':
         raise ApiError(409, 'Set a due date first. Grading opens the day after it.')
@@ -1484,7 +1501,8 @@ def get_grading_readiness(body, caller):
         blocked = None
     except ApiError as e:
         blocked = e.message
-    return {'assignment_id': assignment_id, **due, 'utc_offset': config.schedule_utc_offset(), 'today': _school_today(),
+    pilot = {'pilot': True} if item.get('pilot') is True else {}
+    return {'assignment_id': assignment_id, **pilot, **due, 'utc_offset': config.schedule_utc_offset(), 'today': _school_today(),
             **counts, 'can_start': blocked is None, 'blocked_reason': blocked}
 
 
@@ -1513,6 +1531,15 @@ def set_due_date(body, caller):
 
 def _class_codes_not_here(body, caller):
     raise ApiError(403, CLASS_CODES_OFF)
+
+
+# Pilot mode (backend/PILOT_PLAN.md O8): only the Node API implements it; this twin refuses its
+# operations with Node's "off" message.
+PILOT_OFF = 'Pilot mode is turned off on this server.'
+
+
+def _pilot_not_here(body, caller):
+    raise ApiError(403, PILOT_OFF)
 
 
 OPERATIONS = {
@@ -1553,6 +1580,7 @@ OPERATIONS = {
     'listMyClasses': _class_codes_not_here,
     'getGradingReadiness': get_grading_readiness,
     'setDueDate': set_due_date,
+    'addPilotStudent': _pilot_not_here,
 }
 
 

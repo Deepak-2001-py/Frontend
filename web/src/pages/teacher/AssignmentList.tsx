@@ -92,6 +92,7 @@ export default function AssignmentList() {
                 </div>
               </div>
               <div className="ga-row">
+                {a.pilot && <Pill tone="info">Pilot</Pill>}
                 {a.qp_status && a.qp_status !== 'rubric_reviewed' && <StatusPill status={a.qp_status} />}
                 <Pill tone={grades.tone}>{grades.label}</Pill>
                 <Link to={next.to} className="ga-btn ga-btn-secondary ga-btn-sm">

@@ -6,10 +6,12 @@
 import { storage } from '../aws/s3.js'
 import config from '../config/index.js'
 import { HttpError, isConditionalCheckFailed, badRequest, conflict, forbidden, notFound, reply } from '../lib/errors.js'
+import { requireFeature } from '../lib/permissions.js'
 import { isoNaive, pyStr, sortBy, truthy } from '../lib/py.js'
 import { getRow, studentRows, updateRow } from '../repositories/grading.repository.js'
 import * as wf from '../repositories/workflow.repository.js'
 import { canManage, firstOwner, ownerResolver } from './ownership.js'
+import { PILOT_OFF, isPilotStudentId } from './workflow/pilot.js'
 import { pipelineKey } from './upload.service.js'
 import { RANK, gradingRows, qpState, rank } from './workflow/context.js'
 import { mergeEdits, totalMarks, writeSchemaFiles } from './workflow/qpSchema.js'
@@ -108,13 +110,46 @@ export async function getAnswersForCorrection(body, caller) {
 /** Student submits corrected answer text; status='corrected' feeds the grading fan-in gate. */
 export async function submitAnswerCorrections(body, caller) {
   if (caller.role !== 'student') throw forbidden('Only the student who owns this submission can correct it.')
+  // Only the owning student may correct their own answer.
+  return applyAnswerCorrections(body, caller, async (existing, evaluationId) =>
+    existing.student_id !== caller.user_id ? `evaluation_id ${evaluationId} belongs to a different student.` : null,
+  )
+}
+
+/**
+ * Pilot mode (backend/PILOT_PLAN.md): the pilot user reviews the answers read from a sheet they uploaded
+ * for a pilot student, on their own pilot assignment, while the switch is on. Same rules and replies as
+ * the student's own corrections; corrected_by is the teacher.
+ */
+export async function submitPilotAnswerCorrections(body, caller) {
+  if (!['teacher', 'admin'].includes(caller.role)) throw forbidden('Only the pilot assignment’s teacher can review these answers.')
+  requireFeature('pilot', PILOT_OFF)
+  const pilotItems = new Map() // assignment_id → pilot assignment the caller manages, or null
+  return applyAnswerCorrections(body, caller, async (existing, evaluationId) => {
+    const aId = existing.assignment_id
+    if (!pilotItems.has(aId)) {
+      const item = await wf.getAssignment(aId)
+      pilotItems.set(aId, item?.pilot === true && (await canManage(caller, aId, item.teacher_id)) ? item : null)
+    }
+    if (!isPilotStudentId(existing.student_id) || !pilotItems.get(aId)) {
+      return `evaluation_id ${evaluationId} is not a pilot answer you can review.`
+    }
+    return null
+  })
+}
+
+/**
+ * Saves answer corrections row by row. `refuse(existing, evaluationId)` returns why the caller may not
+ * change that row (an error line), or null. Replies 200, 207 (some refused) or 404 (none saved).
+ */
+async function applyAnswerCorrections(body, caller, refuse) {
   const { corrections } = body
   if (!Array.isArray(corrections) || !corrections.length) throw badRequest('corrections (non-empty array) is required')
 
   const updated = []
   const errors = []
   const now = isoNaive()
-  const locked = new Map() // assignment_id → answersLocked
+  const locked = new Map() // student + assignment → answersLocked
   for (const correction of corrections) {
     const c = correction && typeof correction === 'object' ? correction : {}
     const evaluationId = c.evaluation_id
@@ -158,19 +193,20 @@ export async function submitAnswerCorrections(body, caller) {
     }
     const isLatex = blank ? false : latex.value
     try {
-      // Only the owning student may correct their own answer.
       const existing = await getRow(evaluationId)
       if (!existing) {
         errors.push(`No record found with evaluation_id ${evaluationId}`)
         continue
       }
-      if (existing.student_id !== caller.user_id) {
-        errors.push(`evaluation_id ${evaluationId} belongs to a different student.`)
+      const refused = await refuse(existing, evaluationId)
+      if (refused) {
+        errors.push(refused)
         continue
       }
       const aId = existing.assignment_id
-      if (!locked.has(aId)) locked.set(aId, await answersLocked(caller.user_id, aId))
-      if (locked.get(aId)) {
+      const lockKey = `${existing.student_id}|${aId}`
+      if (!locked.has(lockKey)) locked.set(lockKey, await answersLocked(existing.student_id, aId))
+      if (locked.get(lockKey)) {
         errors.push(`evaluation_id ${evaluationId} has already been graded and can no longer be changed.`)
         continue
       }
@@ -490,6 +526,7 @@ export const operations = {
   getSheetLink,
   getAnswersForCorrection,
   submitAnswerCorrections,
+  submitPilotAnswerCorrections,
   getQuestionsForCorrection,
   submitQuestionCorrections,
 }

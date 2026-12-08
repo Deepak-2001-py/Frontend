@@ -64,7 +64,8 @@ async function ensureClassCode(className, by) {
   throw new HttpError(503, 'Could not create a class code. Please try again.')
 }
 
-const classNamesOf = (assignments) => [...new Set(assignments.map((a) => a.class_name).filter((c) => typeof c === 'string' && c.trim()))].sort()
+// Pilot assignments' classes are only labels: no code is ever made for them (backend/PILOT_PLAN.md).
+const classNamesOf = (assignments) => [...new Set(assignments.filter((a) => a.pilot !== true).map((a) => a.class_name).filter((c) => typeof c === 'string' && c.trim()))].sort()
 
 /** Teachers: codes of the classes they have assignments in. Admins: every class. */
 export async function listClassCodes(body, caller) {

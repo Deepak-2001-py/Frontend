@@ -32,6 +32,7 @@ function loadAppConfig(mode: string) {
     invites: switches.invites ?? true,
     classCodes: switches.classCodes ?? false,
     inviteLinks: switches.inviteLinks ?? false,
+    pilot: switches.pilot ?? false,
   }
   // Sign-in sessions (backend/SESSION_PLAN.md): defaults ← session ← deployments.<target>.session,
   // the same merge as the backend. The backend validates the values at startup.

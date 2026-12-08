@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import RequireRole from './auth/RequireRole'
-import { PAGES } from './config'
+import { FEATURES, PAGES } from './config'
 import NotFound from './pages/NotFound'
 import { Logout, MultipleLogin, SessionExpired, SignedOut, Unauthorized } from './pages/session/SessionPages'
 
@@ -32,6 +32,7 @@ const GradingQueue = lazy(() => import('./pages/teacher/GradingQueue'))
 const Students = lazy(() => import('./pages/teacher/Students'))
 const Analytics = lazy(() => import('./pages/teacher/Analytics'))
 const TeacherSettings = lazy(() => import('./pages/teacher/Settings'))
+const PilotHub = lazy(() => import('./pages/teacher/pilot/PilotHub'))
 const Progress = lazy(() => import('./pages/student/Progress'))
 const Announcements = lazy(() => import('./pages/student/Announcements'))
 const AssignmentInbox = lazy(() => import('./pages/student/AssignmentInbox'))
@@ -115,8 +116,12 @@ export default function App() {
 
         {/* Teacher */}
         <Route path="/teacher" element={<RequireRole roles={['teacher']} />}>
-          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route index element={<Navigate to={FEATURES.pilot ? 'pilot' : 'dashboard'} replace />} />
           <Route path="dashboard" element={<TeacherDashboard />} />
+          {/* Pilot mode (features.pilot; backend/PILOT_PLAN.md). Off: back to the dashboard. */}
+          <Route path="pilot" element={FEATURES.pilot ? <PilotHub /> : <Navigate to="/teacher/dashboard" replace />} />
+          <Route path="pilot/new" element={FEATURES.pilot ? <CreateAssignment pilot /> : <Navigate to="/teacher/dashboard" replace />} />
+          <Route path="pilot/:id" element={FEATURES.pilot ? <CreateAssignment pilot /> : <Navigate to="/teacher/dashboard" replace />} />
           <Route path="assignments" element={<AssignmentList />} />
           <Route path="assignments/new" element={<CreateAssignment />} />
           <Route path="assignments/:id/setup" element={<CreateAssignment />} />

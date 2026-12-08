@@ -52,6 +52,14 @@ A page opts in with `<PageScope name="<name>" theme={[...]}>`, which renders tha
 | `userProfiles/*` | `/student/profile`, `/teacher/profile` |
 | `admin/*` | `/admin/dashboard`, `/admin/users`, `/admin/reset-requests`, `/admin/content`, `/admin/analytics`, `/admin/tickets`, `/admin/audit-logs`, `/admin/settings`, `/admin/profile`, `/first-login` |
 
+## Pilot mode
+
+With `features.pilot` on (config/app.yaml; backend/PILOT_PLAN.md) a teacher lands on `/teacher/pilot` and the menu
+shows only Pilot and Settings. `/teacher/pilot/new` and `/teacher/pilot/:id?step=` run `CreateAssignment` in pilot
+mode (no due date; Verify becomes Create) plus three more steps from `pages/teacher/pilot/PilotSteps.tsx`: Sheets,
+Answers (the student review panel `AnswerReview`, saving with the pilot operation) and Grade. Switched off, the
+pilot routes redirect to the dashboard.
+
 ## Deploy
 
 `Dockerfile` builds the app and serves `dist/` with NGINX; `nginx.conf` adds the SPA fallback (so refreshing `/teacher/grades` works) and redirects the main old `.html` URLs.

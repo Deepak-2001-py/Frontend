@@ -133,6 +133,8 @@ export async function usersById() {
 
 /** Students whose Users.classes lists this assignment's class. */
 export function enrolledStudents(assignment, users) {
+  // A pilot assignment's class is only a label: real students of a same-named class never join it.
+  if (assignment?.pilot === true) return []
   const cls = assignment.class_name
   return [...users.values()].filter(
     (u) => u.userRole === 'student' && truthy(cls) && (Array.isArray(u.classes) ? u.classes : []).includes(cls),
@@ -260,6 +262,12 @@ export async function submissions(item, users) {
   for (const u of enrolledStudents(item, people)) {
     if (!byStudent.has(u.user_id)) byStudent.set(u.user_id, { summary: null, details: [] })
   }
+  // Pilot: the sheets made with addPilotStudent are the roster, read or not yet.
+  if (item.pilot === true) {
+    for (const s of stored.values()) {
+      if (s.pilot_student === true && !byStudent.has(s.student_id)) byStudent.set(s.student_id, { summary: null, details: [] })
+    }
+  }
   const due = item.due_at
   const out = []
   for (const [studentId, entry] of byStudent) {
@@ -269,7 +277,7 @@ export async function submissions(item, users) {
     const submittedAt = sub.submitted_at || firstRowTime(rows) || null
     const row = {
       student_id: studentId,
-      student_name: people.get(studentId)?.name ?? null,
+      student_name: people.get(studentId)?.name ?? sub.student_label ?? null,
       status,
       pages: sub.pages ?? null,
     }

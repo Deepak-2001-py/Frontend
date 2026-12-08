@@ -16,9 +16,10 @@ import { randomUUID } from 'node:crypto'
 import { storage } from '../aws/s3.js'
 import config from '../config/index.js'
 import { HttpError, badRequest, forbidden } from '../lib/errors.js'
-import { requirePermission } from '../lib/permissions.js'
+import { requireFeature, requirePermission } from '../lib/permissions.js'
 import * as wf from '../repositories/workflow.repository.js'
 import { canManage } from './ownership.js'
+import { PILOT_OFF, isPilotStudentId } from './workflow/pilot.js'
 
 const ALLOWED_TYPES = new Set(['application/pdf'])
 const UPLOAD_TYPES = new Set(['student', 'teacher', 'answer'])
@@ -78,6 +79,22 @@ function pipelineKeys(body, caller, uploadType, assignment, files) {
   return [pipelineKey(uploadType, { root: config.storage.pipelineRoot, assignmentId, qpId, studentId })]
 }
 
+/**
+ * Pilot mode (backend/PILOT_PLAN.md): a pilot assignment takes sheets only for the pilot students made for
+ * it (addPilotStudent), while the switch is on; a pilot student id is never used on a normal assignment.
+ */
+async function checkPilotSheet(body, assignment, mode) {
+  if (assignment?.pilot === true) {
+    requireFeature('pilot', PILOT_OFF)
+    if (mode !== 'pipeline') throw new HttpError(503, 'Pilot uploads need the pipeline file layout on this server.')
+    if (!isPilotStudentId(body.studentId)) throw badRequest('Add a student sheet first: pilot sheets need a pilot student.')
+    const sub = await wf.getSubmission(assignment.assignment_id, body.studentId)
+    if (sub?.pilot_student !== true) throw badRequest('That pilot student is not part of this assignment.')
+  } else if (isPilotStudentId(body.studentId)) {
+    throw badRequest('Pilot students can only be used on pilot assignments.')
+  }
+}
+
 export async function presignUploads(rawBody, caller) {
   const bucket = config.storage.uploadBucket
   if (!bucket) throw new HttpError(503, 'File uploads are not configured on this server.')
@@ -105,6 +122,7 @@ export async function presignUploads(rawBody, caller) {
       throw forbidden('This assignment belongs to a different teacher.')
     }
   }
+  if (caller.role !== 'student' && body.uploadType === 'student') await checkPilotSheet(body, assignment, mode)
   const files = Array.isArray(body.files) ? body.files : []
   if (!files.length || files.length > MAX_FILES) throw badRequest(`Send between 1 and ${MAX_FILES} files.`)
   for (const f of files) {

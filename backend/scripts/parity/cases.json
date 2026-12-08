@@ -213,5 +213,7 @@
   {"name": "wf.assistant.all", "path": "/workflow", "as": "t@x.edu", "body": {"operation": "askAssistant", "messages": [{"role": "user", "content": "Summary?"}]}},
   {"name": "wf.list.final", "path": "/workflow", "as": "t@x.edu", "body": {"operation": "listAssignments"}},
   {"name": "wf.students.final", "path": "/workflow", "as": "t@x.edu", "body": {"operation": "listStudents"}},
-  {"name": "wf.analytics.final", "path": "/workflow", "as": "t@x.edu", "body": {"operation": "getTeacherAnalytics"}}
+  {"name": "wf.analytics.final", "path": "/workflow", "as": "t@x.edu", "body": {"operation": "getTeacherAnalytics"}},
+  {"name": "workflow.addPilotStudent.off", "path": "/workflow", "as": "t@x.edu", "body": {"operation": "addPilotStudent", "assignment_id": "A-1"}},
+  {"name": "correct.pilot.off", "path": "/correctanswer", "as": "t@x.edu", "body": {"operation": "submitPilotAnswerCorrections", "corrections": [{"evaluation_id": "e-1", "question_number": "1", "corrected_answer": "x"}]}}
 ]

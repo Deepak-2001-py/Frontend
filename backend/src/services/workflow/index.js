@@ -20,6 +20,7 @@ import {
 import { askAssistant } from './assistant.js'
 import { joinClass, listClassCodes, listMyClasses, regenerateClassCode } from './classCodes.js'
 import { getGradingReadiness, setDueDate } from './dueDates.js'
+import { addPilotStudent } from './pilot.js'
 import { acceptFlagged, getGradingRun, listFlagged, listSubmissions, publishGrades, remindStudent } from './grading.js'
 import { getGradingQueue, getTeacherAnalytics, getTeacherSettings, listStudents, updateTeacherSettings } from './insights.js'
 import { getProgress, listStudentAssignments, requestRecheck } from './student.js'
@@ -64,4 +65,5 @@ export const operations = {
   // Grading opens only after the due date (dueDates.js)
   getGradingReadiness,
   setDueDate,
+  addPilotStudent,
 }

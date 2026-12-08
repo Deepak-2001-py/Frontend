@@ -1,3 +1,4 @@
+import { FEATURES } from '../config'
 import { apiCache } from './apiCache'
 
 export type UserRole = 'student' | 'teacher' | 'admin'
@@ -131,7 +132,8 @@ export function tokenClaims(token: string | null): TokenClaims | null {
 
 export function dashboardPath(role: UserRole | null | undefined): string {
   if (role === 'admin') return '/admin/dashboard'
-  if (role === 'teacher') return '/teacher/dashboard'
+  // Pilot mode (features.pilot): the Pilot page is the teacher's home (backend/PILOT_PLAN.md).
+  if (role === 'teacher') return FEATURES.pilot ? '/teacher/pilot' : '/teacher/dashboard'
   if (role === 'student') return '/student/dashboard'
   return '/'
 }

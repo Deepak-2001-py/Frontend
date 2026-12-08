@@ -88,6 +88,7 @@ export async function publishGrades(body, caller) {
   requireRole(caller, 'teacher', 'admin')
   const [assignmentId] = required(body, 'assignment_id')
   const item = await loadAssignment(assignmentId, caller)
+  if (item.pilot === true) throw conflict("Pilot results aren't published to students.")
   const { subs } = await submissions(item)
   if (subs.some((s) => s.status === 'queued_for_review')) throw conflict('Clear the flagged answers before publishing.')
   if (subs.some((s) => s.status === 'grading_triggered' || s.status === 'corrected')) throw conflict('Some papers are still grading.')

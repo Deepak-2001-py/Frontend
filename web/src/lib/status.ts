@@ -83,7 +83,7 @@ export function studentTimeline(status: string | undefined) {
 }
 
 /** Assignment roll-ups (§20): contentStatus and gradesStatus. */
-export type ContentStatus = 'draft' | 'published'
+export type ContentStatus = 'draft' | 'published' | 'pilot'
 export type GradesStatus = 'not_started' | 'ai_graded' | 'teacher_reviewing' | 'published'
 
 export const GRADES_STATUS_META: Record<GradesStatus, { label: string; tone: Tone }> = {

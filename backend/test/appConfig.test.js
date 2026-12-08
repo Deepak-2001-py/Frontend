@@ -110,21 +110,21 @@ describe('config/app.yaml deployment switch', () => {
 describe('config/app.yaml feature switches (backend/CLASS_CODE_PLAN.md §1.6)', () => {
   test('shipped: hybrid has class codes and invite links on, student invites off; aws keeps emailed invites', () => {
     const doc = shipped()
-    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false })
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false, pilot: false })
     doc.deployment = 'hybrid'
     for (const mode of ['development', 'test', 'production']) {
       // Features follow the selected target in EVERY mode (unlike providers), so dev, tests and the web agree.
-      assert.deepEqual(validateAppConfig(doc, mode).features, { invites: false, classCodes: true, inviteLinks: true }, mode)
+      assert.deepEqual(validateAppConfig(doc, mode).features, { invites: false, classCodes: true, inviteLinks: true, pilot: true }, mode)
     }
   })
 
   test('a target without features keeps today\'s behaviour', () => {
     const doc = shipped()
     delete doc.deployments.aws.features
-    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false })
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false, pilot: false })
     delete doc.deployments
     delete doc.deployment
-    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false })
+    assert.deepEqual(validateAppConfig(doc, 'production').features, { invites: true, classCodes: false, inviteLinks: false, pilot: false })
   })
 
   test('mistakes in the switches stop startup, in any target', () => {

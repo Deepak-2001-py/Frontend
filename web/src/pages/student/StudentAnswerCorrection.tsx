@@ -36,14 +36,26 @@ const getLatex = (a: Answer) => !!a.is_latex || looksLikeMath(a.student_answer ?
 const getBlank = (a: Answer) => a.blank === true
 const answerId = (a: Answer) => `${a.evaluation_id}|${a.question_number}|${a.subpart ?? ''}`
 
-async function saveAnswer(a: Answer, d: Draft, { blank }: { blank: boolean }): Promise<string> {
+/** Saves one answer with the student's own operation, or the pilot user's (backend/PILOT_PLAN.md). */
+const saveAnswerWith = (operation: 'submitAnswerCorrections' | 'submitPilotAnswerCorrections') => async (a: Answer, d: Draft, { blank }: { blank: boolean }): Promise<string> => {
   const correction = blank
     ? { evaluation_id: a.evaluation_id, question_number: a.question_number, corrected_answer: '', blank: true }
     : { evaluation_id: a.evaluation_id, question_number: a.question_number, corrected_answer: d.text, is_latex: d.latex }
   // A partly refused reply (207) is a failure for this answer: show the server's reason, not "Saved".
-  requireSaved(await correctionRequest<{ success?: boolean; errors?: string[] }>({ operation: 'submitAnswerCorrections', corrections: [correction] }))
+  requireSaved(await correctionRequest<{ success?: boolean; errors?: string[] }>({ operation, corrections: [correction] }))
   apiCache.clearPrefix('answerCorrection:')
   return blank ? 'Saved as left blank.' : 'Saved.'
+}
+
+const saveOwnAnswer = saveAnswerWith('submitAnswerCorrections')
+const savePilotAnswer = saveAnswerWith('submitPilotAnswerCorrections')
+
+/** A pilot user's sheet to review (backend/PILOT_PLAN.md): a pilot student on their pilot assignment. */
+export interface PilotSheet {
+  studentId: string
+  label: string
+  assignmentId: string
+  qpId: string
 }
 
 /**
@@ -52,6 +64,27 @@ async function saveAnswer(a: Answer, d: Draft, { blank }: { blank: boolean }): P
  * OCR rows yet means "still processing", which is expected right after upload.
  */
 export default function StudentAnswerCorrection() {
+  return (
+    <PageScope name="student-answer-correction" theme="aesthetic" title="Review Your Answers">
+      <AppShell footer={false}>
+        <main className="main-content">
+          <div className="container">
+            <section className="tab-content active" role="tabpanel">
+              <AnswerReview />
+            </section>
+          </div>
+        </main>
+      </AppShell>
+    </PageScope>
+  )
+}
+
+/**
+ * The review panel. A student reviews their own answers (IDs typed or from the upload redirect); with
+ * `pilot`, the pilot user reviews one pilot student's sheet (IDs fixed, saved with the pilot operation).
+ * Render it inside PageScope name="student-answer-correction" theme="aesthetic" for its styles.
+ */
+export function AnswerReview({ pilot }: { pilot?: PilotSheet }) {
   const { session } = useAuth()
   const [params] = useSearchParams()
   const { alerts, show, dismiss } = useAlerts(6000)
@@ -66,17 +99,17 @@ export default function StudentAnswerCorrection() {
     getText,
     getLatex,
     getBlank,
-    save: saveAnswer,
+    save: pilot ? savePilotAnswer : saveOwnAnswer,
     emptyMessage: "Answer can't be empty.",
     savingMessage: 'Saving…',
     // Unsaved edits are kept on this computer for this student and paper (lib/draftStore.ts).
-    draftKey: session?.userId && loaded ? draftKey(session.userId, 'answers', loaded.assignmentId, loaded.qpId) : null,
+    draftKey: session?.userId && loaded ? draftKey(session.userId, pilot ? `pilot-answers:${pilot.studentId}` : 'answers', loaded.assignmentId, loaded.qpId) : null,
     itemId: answerId,
   })
   const markCorrected = (a: Answer, d: Draft): Answer => ({ ...a, student_answer: d.text, is_latex: d.latex, blank: d.blank, status: 'corrected' })
 
   async function runLoad(aId: string, qp: string, force = false) {
-    const studentId = session?.userId
+    const studentId = pilot ? pilot.studentId : session?.userId
     setLoaded({ assignmentId: aId, qpId: qp })
     setProcessing(false)
     setItems([])
@@ -95,7 +128,7 @@ export default function StudentAnswerCorrection() {
           qp_id: qp || undefined,
         }),
       )
-      apiCache.set(LAST_QUERY_KEY, { assignmentId: aId, qpId: qp })
+      if (!pilot) apiCache.set(LAST_QUERY_KEY, { assignmentId: aId, qpId: qp })
       const list = Array.isArray(data?.answers) ? data.answers : []
       if (list.length === 0) setProcessing(true)
       else setItems(list)
@@ -106,8 +139,15 @@ export default function StudentAnswerCorrection() {
     }
   }
 
+  // Pilot: the sheet is fixed; load it (again when another sheet is picked).
+  useEffect(() => {
+    if (pilot) void runLoad(pilot.assignmentId, pilot.qpId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pilot?.studentId, pilot?.assignmentId, pilot?.qpId])
+
   // Prefill from the upload redirect, else restore the last lookup.
   useEffect(() => {
+    if (pilot) return
     const aId = params.get('assignment_id')?.trim()
     const qp = params.get('qp_id')?.trim() ?? ''
     const last = apiCache.get<{ assignmentId?: string; qpId?: string }>(LAST_QUERY_KEY)
@@ -165,7 +205,7 @@ export default function StudentAnswerCorrection() {
   async function viewSheet() {
     if (!loaded) return
     try {
-      await openAnswerSheet(loaded.assignmentId)
+      await openAnswerSheet(loaded.assignmentId, pilot?.studentId)
     } catch (err) {
       show(`Couldn't open your answer sheet: ${(err as Error).message}`, 'danger')
     }
@@ -173,24 +213,20 @@ export default function StudentAnswerCorrection() {
   const savedCount = answers.filter((a) => a.status === 'corrected').length
 
   return (
-    <PageScope name="student-answer-correction" theme="aesthetic" title="Review Your Answers">
-      <AppShell footer={false}>
-        <main className="main-content">
-          <div className="container">
-            <section className="tab-content active" role="tabpanel">
               <div className="card">
                 <div className="card-header">
                   <span className="header-icon-badge">
                     <i className="fas fa-pen-ruler" />
                   </span>
-                  <h2>Review &amp; Correct Your Answers</h2>
+                  <h2>{pilot ? `Review ${pilot.label}’s answers` : <>Review &amp; Correct Your Answers</>}</h2>
                   <p>
-                    Your upload is being read by GradeAnt's OCR. Check each answer below and fix anything it misread
+                    {pilot ? 'This sheet is being read by GradeAnt' : "Your upload is being read by GradeAnt"}'s OCR. Check each answer below and fix anything it misread
                     before grading runs &mdash; use LaTeX (e.g. <code>x^2 + 1</code>, <code>{'\\frac{1}{2}'}</code>) for
                     math, or plain text otherwise.
                   </p>
                 </div>
                 <div className="card-body">
+                  {!pilot && (
                   <form className="form" onSubmit={handleSubmit}>
                     <div className="form-row">
                       <div className="form-group">
@@ -223,11 +259,12 @@ export default function StudentAnswerCorrection() {
                       </button>
                     </div>
                   </form>
+                  )}
 
                   {loading && (
                     <div className="loader-container" style={{ display: 'block' }}>
                       <div className="loader" />
-                      <p className="scan-progress">Loading your answers&hellip;</p>
+                      <p className="scan-progress">Loading {pilot ? 'the' : 'your'} answers&hellip;</p>
                     </div>
                   )}
 
@@ -254,12 +291,12 @@ export default function StudentAnswerCorrection() {
                   {answers.length > 0 && (
                     <div className="result-container" style={{ display: 'block' }}>
                       <div className="correction-toolbar">
-                        <h4>Your answers</h4>
+                        <h4>{pilot ? `${pilot.label}’s answers` : 'Your answers'}</h4>
                         <span className="correction-count">
                           {answers.length} question{answers.length === 1 ? '' : 's'}
                         </span>
                         <button type="button" className="btn btn-secondary" onClick={() => void viewSheet()}>
-                          <i className="fas fa-file-pdf" /> View my answer sheet
+                          <i className="fas fa-file-pdf" /> {pilot ? 'View the answer sheet' : 'View my answer sheet'}
                         </button>
                       </div>
 
@@ -277,7 +314,7 @@ export default function StudentAnswerCorrection() {
                               doneLabel="Corrected"
                               maxMarks={a.max_marks}
                               question={a.question || 'Question text not available yet'}
-                              editorLabel="Your answer"
+                              editorLabel={pilot ? 'Answer' : 'Your answer'}
                               saveLabel="Save this answer"
                               draft={drafts[i]}
                               onChange={(patch) => updateDraft(i, patch)}
@@ -318,10 +355,5 @@ export default function StudentAnswerCorrection() {
                   )}
                 </div>
               </div>
-            </section>
-          </div>
-        </main>
-      </AppShell>
-    </PageScope>
   )
 }

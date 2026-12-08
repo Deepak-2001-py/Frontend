@@ -97,8 +97,8 @@ export default function GradingRun() {
   return (
     <WorkflowPage title="Grading Run">
       <PageHeader
-        back="/teacher/assignments"
-        eyebrow="AI grading run"
+        back={a?.pilot ? '/teacher/pilot' : '/teacher/assignments'}
+        eyebrow={a?.pilot ? 'Pilot · grading run' : 'AI grading run'}
         title={a?.title ?? 'Grading run'}
         subtitle={a?.class_name}
         actions={
@@ -267,7 +267,7 @@ export default function GradingRun() {
             </div>
           </Card>
 
-          {!published && (
+          {!published && !a?.pilot && (
             <Notice
               tone={openFlags.length || grading ? 'warning' : 'success'}
               action={

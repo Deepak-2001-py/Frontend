@@ -29,6 +29,7 @@ SUPPORTED = {
         'submitAnswerCorrections': [_S],
         'getQuestionsForCorrection': _TEACHERS,
         'submitQuestionCorrections': _TEACHERS,
+        'submitPilotAnswerCorrections': _TEACHERS,
     },
     'marks': {'updateMarks': _TEACHERS, 'updateStudentGrade': _TEACHERS},
     'upload': {'student': _EVERYONE, 'teacher': _TEACHERS, 'answer': _TEACHERS},
@@ -41,7 +42,8 @@ SUPPORTED = {
             'listStudents', 'getTeacherAnalytics', 'getTeacherSettings', 'updateTeacherSettings',
             'postAnnouncement', 'deleteAnnouncement',
             'listClassCodes', 'regenerateClassCode',
-            'getGradingReadiness', 'setDueDate')},
+            'getGradingReadiness', 'setDueDate',
+            'addPilotStudent')},
         'listStudentAssignments': [_S],
         'joinClass': [_S],
         'listMyClasses': [_S],
@@ -198,7 +200,7 @@ PROVIDERS = {
 }
 # Feature switches per target (deployments.<name>.features), same names and defaults as Node's
 # appConfig.js FEATURES (pinned by tests/test_config_providers.py). backend/CLASS_CODE_PLAN.md §1.6.
-FEATURES = {'invites': True, 'classCodes': False, 'inviteLinks': False}
+FEATURES = {'invites': True, 'classCodes': False, 'inviteLinks': False, 'pilot': False}
 DEFAULT_DEPLOYMENT = 'aws'
 AWS_PROVIDERS = {'database': 'dynamodb', 'ai': 'gemini', 'email': 'ses', 'secrets': 'aws', 'grading': 'lambda'}
 

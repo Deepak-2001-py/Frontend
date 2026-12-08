@@ -31,6 +31,7 @@ export const SUPPORTED = {
     submitAnswerCorrections: [S],
     getQuestionsForCorrection: TEACHERS,
     submitQuestionCorrections: TEACHERS,
+    submitPilotAnswerCorrections: TEACHERS,
   },
   marks: { updateMarks: TEACHERS, updateStudentGrade: TEACHERS },
   upload: { student: EVERYONE, teacher: TEACHERS, answer: TEACHERS },
@@ -45,6 +46,7 @@ export const SUPPORTED = {
         'postAnnouncement', 'deleteAnnouncement',
         'listClassCodes', 'regenerateClassCode',
         'getGradingReadiness', 'setDueDate',
+        'addPilotStudent',
       ].map((op) => [op, TEACHERS]),
     ),
     listStudentAssignments: [S],
@@ -83,7 +85,7 @@ export const PROVIDERS = {
  * target's features apply in EVERY mode, so dev, test and production (and the web bundle, which
  * reads the same file) always agree. See backend/CLASS_CODE_PLAN.md §1.6.
  */
-export const FEATURES = { invites: true, classCodes: false, inviteLinks: false }
+export const FEATURES = { invites: true, classCodes: false, inviteLinks: false, pilot: false }
 /**
  * Sign-in sessions (top-level `session:` in app.yaml, optionally overridden per target with
  * `deployments.<name>.session`). A file without them keeps today's behaviour: no idle sign-out,

@@ -190,6 +190,21 @@ touches students or suspended accounts, and writes an Audit-log line. Logic and 
 - **Undo without a code change:** `refresh: false` and/or `idleMinutes: { student: 0, teacher: 0, admin: 0 }`
   in `config/app.yaml`, then push (the web reads these at build time).
 
+## 7e. Pilot mode (MVP, 2026-12-08)
+
+`features.pilot: true` under `deployments.hybrid` (details: `backend/PILOT_PLAN.md`). Teachers land on the Pilot
+page and do the whole loop themselves: question paper → review → AI grading or standard solution → create →
+upload each student's handwritten sheet → review the read answers → grade → results and manual corrections.
+Pilot assignments are never shown to students and are never published.
+- **Before going live (AWS console):** the grading Lambda `Grader_hybrid` must have `GRADE_ON_UPLOAD=false`.
+  With it `true`, a sheet would be graded the moment it is read, before the review step. Real student papers
+  need the same setting. Render must have `UPLOAD_LAYOUT=pipeline` (already the hybrid setting).
+- **Deploy:** push once; no SQL needed (new fields live in the rows' `item` JSON).
+- **Check:** log in as a teacher → Pilot → Start a pilot; upload a question paper; after the questions are read,
+  choose a method, approve, Create; upload a sheet; when it shows "Read", review the answers; Grade.
+- **Turn it off later, no code change:** `pilot: false`, push. The Pilot page and pilot actions go away, the normal
+  teacher app comes back, pilot data stays (read-only drafts with a "Pilot" label).
+
 ## 8. Keep it awake, and keep an eye on it (plan O6)
 - **Render Free** sleeps after 15 idle minutes and takes about a minute to wake. **Supabase Free** pauses after a week without activity.
 - **Keep-alive:** a free external uptime monitor (for example UptimeRobot or cron-job.org) calling `GET /health/ready` every 14 minutes keeps both awake and records uptime. That's about 3,100 requests a month, the minimum that works.

@@ -463,10 +463,16 @@ def get_sheet_link(body, caller):
     return create_response(200, {'url': url, 'expires_in': SHEET_LINK_TTL})
 
 
+def submit_pilot_answer_corrections(body, caller):
+    """Pilot mode runs on the Node API only (backend/PILOT_PLAN.md O8): refused with Node's "off" reply."""
+    raise ApiError(403, 'Pilot mode is turned off on this server.')
+
+
 OPERATIONS = {
     'getSheetLink': get_sheet_link,
     'getAnswersForCorrection': get_answers_for_correction,
     'submitAnswerCorrections': submit_answer_corrections,
+    'submitPilotAnswerCorrections': submit_pilot_answer_corrections,
     'getQuestionsForCorrection': get_questions_for_correction,
     'submitQuestionCorrections': submit_question_corrections,
 }

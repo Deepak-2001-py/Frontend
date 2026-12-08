@@ -33,6 +33,8 @@ export interface Assignment {
   grades_status?: GradesStatus
   submitted?: number
   enrolled?: number
+  /** A pilot assignment (features.pilot; backend/PILOT_PLAN.md): never shown to students. */
+  pilot?: boolean
 }
 
 export interface ParsedQuestion {
@@ -194,7 +196,7 @@ export const getAssignment = (assignmentId: string, force = false) =>
   workflowRequest<Assignment>('getAssignment', { assignment_id: assignmentId }, force)
 
 /** Creates the assignment row (contentStatus=draft) and returns the ids the QP upload is tagged with. */
-export const createAssignment = (input: { title: string; class_name: string; due_at?: string }) =>
+export const createAssignment = (input: { title: string; class_name?: string; due_at?: string; pilot?: boolean }) =>
   workflowRequest<{ assignment_id: string; qp_id: string }>('createAssignment', input)
 
 export const getParsedQuestions = (assignmentId: string, force = false) =>
@@ -249,10 +251,16 @@ export interface GradingReadiness {
   enrolled: number
   can_start: boolean
   blocked_reason: string | null
+  /** A pilot assignment: no due date, and read sheets count as ready (backend/PILOT_PLAN.md). */
+  pilot?: boolean
 }
 
 export const getGradingReadiness = (assignmentId: string) =>
   workflowRequest<GradingReadiness>('getGradingReadiness', { assignment_id: assignmentId })
+
+/** Pilot: a new pilot student to upload one answer sheet for (backend/PILOT_PLAN.md). */
+export const addPilotStudent = (assignmentId: string, label?: string) =>
+  workflowRequest<{ student_id: string; student_label: string }>('addPilotStudent', { assignment_id: assignmentId, ...(label ? { label } : {}) })
 
 export const setDueDate = (assignmentId: string, dueAt: string) =>
   workflowRequest<{ due_on: string; state: string; opens_on: string; changed: boolean }>('setDueDate', { assignment_id: assignmentId, due_at: dueAt })

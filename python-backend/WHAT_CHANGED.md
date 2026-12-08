@@ -336,3 +336,13 @@ claims (`sid`, `auth_time`, `rem`, `role`, `pwv`; `issue_session`), reads `remem
 admin temp password write `password_changed_at`; change-password returns a new token. `gradeant_common/config.py`
 validates the new `session:` section of `config/app.yaml` (`session_settings()`, defaults pinned to Node's).
 Tests: `tests/test_session_refresh.py`, `tests/test_config_providers.py`. Parity vs Node: 0 differences.
+
+## 16. Update: pilot mode runs on the Node API only (2026-12-08)
+
+`features.pilot` (backend/PILOT_PLAN.md) lets one teacher do the whole loop on a pilot assignment. Only the
+Node API implements it (plan O8). This twin refuses the pilot actions with Node's "switched off" reply:
+`addPilotStudent` (workflow), `submitPilotAnswerCorrections` (corrections) and `createAssignment` with
+`pilot: true` return 403 "Pilot mode is turned off on this server."; `/uploadpdf` refuses sheets for a pilot
+assignment (403) and pilot student ids on normal assignments (400). The grading gate (`_grading_gate`,
+`start_grading`), the empty roster and the publish refusal for pilot assignments match Node, so data shared
+in one database is treated the same. Tests: `tests/test_pilot.py`; parity cases `*.pilot*.off`.

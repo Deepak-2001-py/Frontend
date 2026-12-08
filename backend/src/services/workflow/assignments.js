@@ -9,6 +9,7 @@ import { HttpError, badRequest, conflict, isConditionalCheckFailed } from '../..
 import { num, pyStr, sortBy, trunc, truthy } from '../../lib/py.js'
 import * as wf from '../../repositories/workflow.repository.js'
 import { enqueueJob } from '../jobs.service.js'
+import { pilotActive, requirePilot } from './pilot.js'
 import {
   PERSONAS,
   assignmentView,
@@ -69,7 +70,12 @@ export async function getAssignment(body, caller) {
 
 export async function createAssignment(body, caller) {
   requireRole(caller, 'teacher', 'admin')
-  const [title, className] = required(body, 'title', 'class_name')
+  // Pilot (features.pilot; backend/PILOT_PLAN.md): never shown to students (content_status 'pilot'),
+  // the class is only a label (default "Pilot") and there is no due date.
+  const pilot = body.pilot === true
+  if (pilot) requirePilot()
+  const [title] = required(body, 'title')
+  const className = pilot ? (truthy(body.class_name) ? body.class_name : 'Pilot') : required(body, 'class_name')[0]
   const assignmentId = `A-${shortId()}`
   const item = {
     assignment_id: assignmentId,
@@ -78,11 +84,12 @@ export async function createAssignment(body, caller) {
     class_name: trunc(pyStr(className), 100),
     teacher_id: caller.user_id,
     qp_status: 'qp_uploaded',
-    content_status: 'published',
+    content_status: pilot ? 'pilot' : 'published',
     grades_status: 'not_started',
     created_at: now(),
   }
-  if (truthy(body.due_at)) item.due_at = pyStr(body.due_at)
+  if (pilot) item.pilot = true
+  else if (truthy(body.due_at)) item.due_at = pyStr(body.due_at)
   await wf.putAssignment(item)
   return { assignment_id: assignmentId, qp_id: item.qp_id }
 }
@@ -395,10 +402,13 @@ export async function startGrading(body, caller) {
   // Students whose answers are read but not all reviewed yet: not graded now, but counted, so the
   // teacher is told instead of them being skipped silently.
   let waiting = 0
+  // Pilot (backend/PILOT_PLAN.md): the pilot user pressing Grade is the review; sheets read but not
+  // saved are graded as read.
+  const pilot = pilotActive(item)
   for (const [studentId, entry] of byStudent) {
     const status = derivedStatus(entry)
-    if (status === 'ocr_done') waiting += 1
-    if (status !== 'corrected') continue
+    if (status === 'ocr_done' && !pilot) waiting += 1
+    if (status !== 'corrected' && !(pilot && status === 'ocr_done')) continue
     await putSubmissionStatus(assignmentId, studentId, 'grading_triggered')
     await triggerGrading({
       assignment_id: item.assignment_id,

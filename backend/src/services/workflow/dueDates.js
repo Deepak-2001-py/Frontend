@@ -6,6 +6,7 @@ import config from '../../config/index.js'
 import { badRequest, conflict } from '../../lib/errors.js'
 import { pyStr, truthy } from '../../lib/py.js'
 import * as wf from '../../repositories/workflow.repository.js'
+import { pilotActive } from './pilot.js'
 import { derivedStatus, enrolledStudents, gradingRows, loadAssignment, now, required, requireRole, usersById } from './context.js'
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -59,6 +60,11 @@ export async function readiness(item) {
 
 /** Why Start grading can't run now (409), or nothing. Same wording as the Python twin. */
 export function gradingGate(item, counts, today = schoolToday()) {
+  // Pilot (features.pilot on, a pilot assignment): no due date, and a sheet that has been read is ready.
+  if (pilotActive(item)) {
+    if (counts.ready + counts.waiting === 0) throw conflict('No answer sheets have been read yet. Upload a sheet and wait for it to be read. Nothing was started.')
+    return
+  }
   const due = dueState(item, today)
   if (due.state === 'none') throw conflict('Set a due date first. Grading opens the day after it.')
   if (due.state === 'open') throw conflict(`Grading opens on ${due.opens_on}, after the due date (${due.due_on}).`)
@@ -83,6 +89,7 @@ export async function getGradingReadiness(body, caller) {
   }
   return {
     assignment_id: assignmentId,
+    ...(item.pilot === true ? { pilot: true } : {}),
     ...due,
     utc_offset: config.app.schedule?.utcOffset ?? '+05:30',
     today: schoolToday(),

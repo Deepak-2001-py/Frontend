@@ -68,7 +68,10 @@ export default function GradingReadinessPanel({
   if (info.error) return <Notice tone="danger">Couldn't check grading readiness: {info.error.message}</Notice>
   if (!r) return <p className="ga-muted">Checking who's ready…</p>
 
-  const unfinished = r.waiting + r.not_submitted
+  // Pilot (backend/PILOT_PLAN.md): no due date, and sheets read but not reviewed are graded as read.
+  const pilot = r.pilot === true
+  const unfinished = pilot ? 0 : r.waiting + r.not_submitted
+  const startCount = pilot ? r.ready + r.waiting : r.ready
   const canStart = setupReady && r.can_start
   const dueLine =
     r.state === 'none' ? (
@@ -85,6 +88,7 @@ export default function GradingReadinessPanel({
 
   return (
     <div className="ga-readiness">
+      {!pilot && (
       <div className="ga-readiness-due">
         <span className="material-icons" aria-hidden="true">
           event
@@ -105,7 +109,8 @@ export default function GradingReadinessPanel({
           )}
         </div>
       </div>
-      {editing && (
+      )}
+      {editing && !pilot && (
         <div className="ga-row" style={{ flexWrap: 'wrap', alignItems: 'flex-end', gap: 8, margin: '8px 0' }}>
           <div className="ga-field" style={{ marginBottom: 0 }}>
             <label htmlFor={`due-${assignmentId}`}>Due date</label>
@@ -123,12 +128,20 @@ export default function GradingReadinessPanel({
         </div>
       )}
 
-      <div className="ga-readiness-counts" aria-label="Papers">
-        <Pill tone="success">{r.ready} ready</Pill>
-        <Pill tone="warning">{r.waiting} still reviewing</Pill>
-        <Pill tone="neutral">{r.not_submitted} not submitted</Pill>
-        {r.graded > 0 && <Pill tone="info">{r.graded} graded</Pill>}
-      </div>
+      {pilot ? (
+        <div className="ga-readiness-counts" aria-label="Answer sheets">
+          <Pill tone="success">{r.ready} reviewed</Pill>
+          <Pill tone="warning">{r.waiting} read, not reviewed (graded as read)</Pill>
+          {r.graded > 0 && <Pill tone="info">{r.graded} graded</Pill>}
+        </div>
+      ) : (
+        <div className="ga-readiness-counts" aria-label="Papers">
+          <Pill tone="success">{r.ready} ready</Pill>
+          <Pill tone="warning">{r.waiting} still reviewing</Pill>
+          <Pill tone="neutral">{r.not_submitted} not submitted</Pill>
+          {r.graded > 0 && <Pill tone="info">{r.graded} graded</Pill>}
+        </div>
+      )}
 
       {confirming ? (
         <div className="ga-readiness-confirm" role="alertdialog" aria-label="Confirm grading">
@@ -153,7 +166,7 @@ export default function GradingReadinessPanel({
           disabled={!canStart || busy}
           onClick={() => (unfinished > 0 ? setConfirming(true) : void start())}
         >
-          {busy ? 'Starting…' : r.ready > 0 ? `${startLabel} (${r.ready})` : startLabel}
+          {busy ? 'Starting…' : startCount > 0 ? `${startLabel} (${startCount})` : startLabel}
         </button>
       )}
       {!canStart && r.blocked_reason && <p className="ga-muted ga-readiness-why">{r.blocked_reason.replace(/ Nothing was started\.$/, '')}</p>}

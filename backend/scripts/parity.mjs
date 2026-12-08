@@ -25,6 +25,8 @@ const INVALID_JSON = 'Malformed JSON is a 400 with the endpoint\'s usual error s
 const SESSIONS =
   'Sign-in sessions (backend/SESSION_PLAN.md): login and change-password also return expiresAt/sessionEndsAt (change-password a new token too); POST /auth/refresh is new (the original Lambda answers 404, which the web app treats as "refresh off")'
 const KNOWN_DIFFERENCES = {
+  'workflow.addPilotStudent.off': 'Pilot mode (backend/PILOT_PLAN.md) is new: the original Lambdas do not know the operation (400)',
+  'correct.pilot.off': 'Pilot mode (backend/PILOT_PLAN.md) is new: the original Lambdas do not know the operation (400)',
   ...Object.fromEntries(
     ['auth.login.ok', 'auth.login.afterSignup', 'auth.login.newPassword', 'auth.change.ok', 'auth.refresh.ok', 'auth.refresh.noToken',
       'auth.refresh.expired', 'auth.refresh.noSignInTime', 'auth.refresh.bad'].map((name) => [name, SESSIONS]),
@@ -64,12 +66,14 @@ const pyResults = JSON.parse(
 
 // ---- Node --------------------------------------------------------------------------
 console.log('Running the same cases against the Node API…')
-const { post, startServer, stopServer, table } = await import('../test/helpers.js')
+const { config: nodeConfig, post, startServer, stopServer, table } = await import('../test/helpers.js')
 const { default: jwt } = await import('jsonwebtoken')
 const { setAIOverride: setClaudeOverride } = await import('../src/ai/index.js')
 const { hashAdminPassword, hashLoginPassword } = await import('../src/lib/passwords.js')
 
 await startServer({ assignmentIndex: true, seed: false })
+// Pilot mode runs on the Node API only (backend/PILOT_PLAN.md O8): compare the "switched off" replies.
+nodeConfig.app.features.pilot = false
 
 async function resolveValue(v) {
   if (v && typeof v === 'object' && '$loginHash' in v) return hashLoginPassword(v.$loginHash)

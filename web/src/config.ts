@@ -39,7 +39,7 @@ export const WORKFLOW_PATH: string = import.meta.env.VITE_WORKFLOW_PATH || app.a
  * invites: admins may invite STUDENTS into a class. classCodes: students join with a teacher's class code.
  * The API enforces the same switches; these only decide what the screens show.
  */
-export const FEATURES: { invites: boolean; classCodes: boolean; inviteLinks: boolean } = app.features
+export const FEATURES: { invites: boolean; classCodes: boolean; inviteLinks: boolean; pilot: boolean } = app.features
 
 /**
  * Sign-in sessions (app.yaml session; backend/SESSION_PLAN.md): idle sign-out per role, the warning

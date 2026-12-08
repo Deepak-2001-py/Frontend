@@ -12,6 +12,7 @@ import { apiCache } from '../../lib/apiCache'
 import { correctionRequest } from '../../lib/correction'
 import { toNumber } from '../../lib/grading'
 import { renameSolutionFile, uploadFiles } from '../../lib/upload'
+import { AnswersStep, GradeStep, SheetsStep } from './pilot/PilotSteps'
 import {
   approveRubric,
   confirmQuestions,
@@ -44,7 +45,7 @@ import {
  * so a teacher can leave and resume; step 0 is /teacher/assignments/new.
  */
 
-type StepKey = 'question' | 'review' | 'method' | 'solution' | 'rubric' | 'verify'
+type StepKey = 'question' | 'review' | 'method' | 'solution' | 'rubric' | 'verify' | 'sheets' | 'answers' | 'grade'
 
 const STEPS: Record<GradingMethod, { key: StepKey; label: string }[]> = {
   standard: [
@@ -64,10 +65,21 @@ const STEPS: Record<GradingMethod, { key: StepKey; label: string }[]> = {
   ],
 }
 
+/**
+ * Pilot mode (features.pilot; backend/PILOT_PLAN.md): the same set-up steps, "Verify" becomes "Create",
+ * then the pilot user uploads answer sheets, reviews the read answers and grades.
+ */
+const pilotSteps = (method: GradingMethod): { key: StepKey; label: string }[] => [
+  ...STEPS[method].map((s) => (s.key === 'verify' ? { ...s, label: 'Create' } : s)),
+  { key: 'sheets', label: 'Sheets' },
+  { key: 'answers', label: 'Answers' },
+  { key: 'grade', label: 'Grade' },
+]
+
 const LOW_CONFIDENCE = 0.9
 const qLabel = (q: { question_number: string | number; subpart?: string | null }) => `Q${q.question_number}${q.subpart ?? ''}`
 
-export default function CreateAssignment() {
+export default function CreateAssignment({ pilot = false }: { pilot?: boolean }) {
   const { id } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -78,7 +90,8 @@ export default function CreateAssignment() {
   const [chosenMethod, setMethod] = useState<GradingMethod | null>(null)
   const method: GradingMethod = chosenMethod ?? a?.method ?? 'standard'
 
-  const steps = STEPS[method]
+  const steps = pilot ? pilotSteps(method) : STEPS[method]
+  const setupPath = (aId: string) => (pilot ? `/teacher/pilot/${encodeURIComponent(aId)}` : `/teacher/assignments/${encodeURIComponent(aId)}/setup`)
   const requested = params.get('step') as StepKey | null
   const stepKey: StepKey = id ? (requested && steps.some((s) => s.key === requested) ? requested : 'review') : 'question'
   const stepIndex = steps.findIndex((s) => s.key === stepKey)
@@ -87,8 +100,8 @@ export default function CreateAssignment() {
   const header = (
     <>
       <PageHeader
-        back="/teacher/assignments"
-        eyebrow="New assignment"
+        back={pilot ? '/teacher/pilot' : '/teacher/assignments'}
+        eyebrow={pilot ? 'Pilot' : 'New assignment'}
         title={a?.title ?? 'Create assignment'}
         subtitle={a ? [a.class_name, a.qp_id && `QP ${a.qp_id}`].filter(Boolean).join(' · ') : 'Name it, pick the class and upload the question paper.'}
         actions={a?.qp_status && <StatusPill status={a.qp_status} />}
@@ -120,8 +133,9 @@ export default function CreateAssignment() {
       {header}
       {stepKey === 'question' && (
         <QuestionStep
+          pilot={pilot}
           onError={(m) => show(m, 'danger')}
-          onCreated={(newId) => navigate(`/teacher/assignments/${encodeURIComponent(newId)}/setup?step=review`)}
+          onCreated={(newId) => navigate(`${setupPath(newId)}?step=review`)}
         />
       )}
       {a && stepKey === 'review' && (
@@ -159,7 +173,28 @@ export default function CreateAssignment() {
         <VerifyStep
           assignment={a}
           method={method}
+          pilot={pilot}
           go={go}
+          onError={(m) => show(m, 'danger')}
+          onStarted={(started) => navigate(`/teacher/assignments/${encodeURIComponent(a.assignment_id)}/grading`, { state: { started } })}
+        />
+      )}
+      {a && pilot && stepKey === 'sheets' && (
+        <SheetsStep assignment={a} onError={(m) => show(m, 'danger')} onReview={(sid) => setParams({ step: 'answers', student: sid })} onNext={() => go('answers')} />
+      )}
+      {a && pilot && stepKey === 'answers' && (
+        <AnswersStep
+          assignment={a}
+          studentId={params.get('student')}
+          onPick={(sid) => setParams({ step: 'answers', student: sid })}
+          onBack={() => go('sheets')}
+          onNext={() => go('grade')}
+        />
+      )}
+      {a && pilot && stepKey === 'grade' && (
+        <GradeStep
+          assignment={a}
+          onBack={() => go('answers')}
           onError={(m) => show(m, 'danger')}
           onStarted={(started) => navigate(`/teacher/assignments/${encodeURIComponent(a.assignment_id)}/grading`, { state: { started } })}
         />
@@ -170,7 +205,7 @@ export default function CreateAssignment() {
 
 // ---- Step 1: set up + upload the question paper ----
 
-function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void; onError: (m: string) => void }) {
+function QuestionStep({ pilot, onCreated, onError }: { pilot: boolean; onCreated: (id: string) => void; onError: (m: string) => void }) {
   const [title, setTitle] = useState('')
   const [className, setClassName] = useState('')
   const [due, setDue] = useState('')
@@ -181,11 +216,15 @@ function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void;
   const knownClasses = [...new Set((mine.data ?? []).map((a) => a.class_name).filter((c): c is string => !!c))].sort()
 
   async function submit() {
-    if (!title.trim() || !className.trim()) return onError('Give the assignment a title and a class.')
+    if (!title.trim() || (!pilot && !className.trim())) return onError(pilot ? 'Give the assignment a title.' : 'Give the assignment a title and a class.')
     if (files.length === 0) return onError('Add the question paper PDF.')
     setBusy(true)
     try {
-      const created = await createAssignment({ title: title.trim(), class_name: className.trim(), due_at: due || undefined })
+      const created = await createAssignment(
+        pilot
+          ? { title: title.trim(), class_name: className.trim() || undefined, pilot: true }
+          : { title: title.trim(), class_name: className.trim(), due_at: due || undefined },
+      )
       setProgress(0)
       // Same tagging the grading Lambda already expects from the old upload page.
       await uploadFiles({ uploadType: 'teacher', assignmentId: created.assignment_id, courseId: created.qp_id }, files, setProgress)
@@ -209,11 +248,11 @@ function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void;
           <input id="ca-title" className="ga-input" placeholder="e.g. Thermodynamics HW" value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
         <div className="ga-field">
-          <label htmlFor="ca-class">Class</label>
+          <label htmlFor="ca-class">{pilot ? 'Class (optional label)' : 'Class'}</label>
           <input
             id="ca-class"
             className="ga-input"
-            placeholder="e.g. PHY-204"
+            placeholder={pilot ? 'e.g. Pilot' : 'e.g. PHY-204'}
             list="ca-class-list"
             value={className}
             onChange={(e) => setClassName(e.target.value)}
@@ -223,16 +262,18 @@ function QuestionStep({ onCreated, onError }: { onCreated: (id: string) => void;
               <option key={c} value={c} />
             ))}
           </datalist>
-          {FEATURES.classCodes && knownClasses.length > 0 && !knownClasses.includes(className.trim()) && className.trim() && (
+          {!pilot && FEATURES.classCodes && knownClasses.length > 0 && !knownClasses.includes(className.trim()) && className.trim() && (
             <span className="ga-muted" style={{ fontSize: 13 }}>
               New class: students will need its own code.
             </span>
           )}
         </div>
-        <div className="ga-field">
-          <label htmlFor="ca-due">Due date</label>
-          <input id="ca-due" type="date" className="ga-input" value={due} onChange={(e) => setDue(e.target.value)} />
-        </div>
+        {!pilot && (
+          <div className="ga-field">
+            <label htmlFor="ca-due">Due date</label>
+            <input id="ca-due" type="date" className="ga-input" value={due} onChange={(e) => setDue(e.target.value)} />
+          </div>
+        )}
       </div>
       <FileDrop label="Drag & drop the question paper" files={files} onChange={setFiles} onReject={onError} />
       {progress !== null && (
@@ -1034,18 +1075,20 @@ function RubricStep({
 function VerifyStep({
   assignment,
   method,
+  pilot,
   go,
   onStarted,
   onError,
 }: {
   assignment: Assignment
   method: GradingMethod
+  pilot: boolean
   go: (k: StepKey) => void
   onStarted: (started: { triggered: number; waiting: number }) => void
   onError: (m: string) => void
 }) {
   const rubric = useAsync((force) => getRubric(assignment.assignment_id, force), [assignment.assignment_id])
-  const codes = useAsync((force) => (FEATURES.classCodes ? listClassCodes(force) : Promise.resolve([])), [])
+  const codes = useAsync((force) => (FEATURES.classCodes && !pilot ? listClassCodes(force) : Promise.resolve([])), [pilot])
   const classCode = (codes.data ?? []).find((c) => c.class_name === assignment.class_name)
   const rubricTotal = (rubric.data?.rubric ?? []).reduce((s, r) => s + toNumber(r.max_marks), 0)
   const status = assignment.qp_status
@@ -1122,7 +1165,7 @@ function VerifyStep({
           ))}
         </ul>
       </Card>
-      <Card title="Ready to grade?">
+      <Card title={pilot ? 'Create the assignment' : 'Ready to grade?'}>
         {classCode && (
           <div style={{ marginBottom: 12 }}>
             <Notice tone="info">
@@ -1136,17 +1179,30 @@ function VerifyStep({
         <p className="ga-muted">
           {done} of {items.length} items confirmed
         </p>
-        <GradingReadinessPanel
-          assignmentId={assignment.assignment_id}
-          setupReady={ready}
-          startLabel="Confirm & start grading"
-          onStarted={onStarted}
-          onError={onError}
-        />
-        <p className="ga-muted" style={{ marginTop: 12 }}>
-          Only papers whose answers the student has fully reviewed are graded. Late papers can be graded later from the
-          Grading run page.
-        </p>
+        {pilot ? (
+          <>
+            <button type="button" className="ga-btn ga-btn-primary" style={{ width: '100%' }} disabled={!ready} onClick={() => go('sheets')}>
+              Create assignment → upload answer sheets
+            </button>
+            <p className="ga-muted" style={{ marginTop: 12 }}>
+              Pilot: no due date and no students to wait for. Upload each student’s handwritten sheet next.
+            </p>
+          </>
+        ) : (
+          <>
+            <GradingReadinessPanel
+              assignmentId={assignment.assignment_id}
+              setupReady={ready}
+              startLabel="Confirm & start grading"
+              onStarted={onStarted}
+              onError={onError}
+            />
+            <p className="ga-muted" style={{ marginTop: 12 }}>
+              Only papers whose answers the student has fully reviewed are graded. Late papers can be graded later from the
+              Grading run page.
+            </p>
+          </>
+        )}
       </Card>
     </div>
   )

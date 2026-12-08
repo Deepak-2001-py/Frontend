@@ -31,7 +31,7 @@ interface AppConfig {
   pages: { firstLogin: string }
   roles: Record<'student' | 'teacher' | 'admin', AppConfigRole>
   /** Feature switches of the selected deployment target (app.yaml deployments.<name>.features). */
-  features: { invites: boolean; classCodes: boolean; inviteLinks: boolean }
+  features: { invites: boolean; classCodes: boolean; inviteLinks: boolean; pilot: boolean }
   /** Sign-in session settings (app.yaml session, merged with deployments.<name>.session). */
   session: AppSessionConfig
 }

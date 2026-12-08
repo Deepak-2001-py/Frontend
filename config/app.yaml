@@ -164,6 +164,9 @@ permissions:
     submitAnswerCorrections: [student]                 # before the paper is graded
     getQuestionsForCorrection: [teacher, admin]
     submitQuestionCorrections: [teacher, admin]
+    # Pilot mode only (features.pilot; backend/PILOT_PLAN.md): the pilot user reviews the answers
+    # read from a sheet they uploaded for a pilot student on their own pilot assignment.
+    submitPilotAnswerCorrections: [teacher, admin]
 
   # /updatedb
   marks:
@@ -209,6 +212,8 @@ permissions:
     # Grading opens only after the due date (schedule.utcOffset): readiness and due-date changes
     getGradingReadiness: [teacher, admin]
     setDueDate: [teacher, admin]
+    # Pilot mode only (features.pilot): a "pilot student" to file one uploaded answer sheet under
+    addPilotStudent: [teacher, admin]
     # Class join codes (only while features.classCodes is on; backend/CLASS_CODE_PLAN.md)
     listClassCodes: [teacher, admin]
     regenerateClassCode: [teacher, admin]
@@ -276,6 +281,11 @@ deployment: hybrid                   # aws | hybrid
 #               link from Admin → Users and sends it themselves (MVP while email isn't set up).
 #               false: invites are emailed (SES) and the link is never shown on screen.
 #               Missing → false. Pending invites keep working when it is flipped.
+#   pilot       MVP pilot (backend/PILOT_PLAN.md). One teacher does the whole loop on the Pilot page:
+#               question paper → review → AI or standard solution → create → upload student answer
+#               sheets → review the answers → grade, with no due date and no wait for students.
+#               Pilot assignments are never shown to students. Missing → false. Turning it off hides
+#               the Pilot page and the API refuses pilot actions; pilot data is kept, read-only.
 #   Turning one off hides its screens and its API refuses; the data stays. Flip them here,
 #   no code change (backend/CLASS_CODE_PLAN.md §1.6).
 deployments:
@@ -290,6 +300,7 @@ deployments:
       invites: true
       classCodes: false
       inviteLinks: false             # invites are emailed (SES)
+      pilot: false                   # pilot mode runs on the Node API (hybrid) only
     session:
       refresh: false                 # the original auth Lambda has no /auth/refresh; idle sign-out
                                      # still works (it runs in the browser)
@@ -306,6 +317,8 @@ deployments:
       classCodes: true
       inviteLinks: true              # MVP: no email; admins copy teacher/admin invite links.
                                      # Later: false → invites are emailed again (FREE_TIER_HYBRID.md §7c)
+      pilot: true                    # MVP pilot: the Pilot page is the teacher's home (PILOT_PLAN.md).
+                                     # Later: false → the normal teacher app again; pilot data is kept
     urls:                            # merged over urls.production; set your real hosts
       web: https://grade-ant.com     # production site (Netlify grade-ant); dev site is gradeant.netlify.app
       api: https://gradeant-api.onrender.com

@@ -31,6 +31,8 @@ from gradeant_common.ownership import can_manage
 from gradeant_common.permissions import require_permission
 from gradeant_common.pipeline import paths as pipeline_paths
 
+PILOT_ID = re.compile(r'^pilot-[0-9a-f]{12}$')  # server-made pilot students (backend/PILOT_PLAN.md)
+
 ALLOWED_TYPES = {'application/pdf'}
 UPLOAD_TYPES = {'student', 'teacher', 'answer'}
 MAX_FILES = 20
@@ -128,6 +130,12 @@ def presign_uploads(body, caller):
         # in template layout only.
         if assignment and not can_manage(caller, body.get('assignmentId')):
             raise ApiError(403, 'This assignment belongs to a different teacher.')
+    if caller['role'] != 'student' and upload_type == 'student':
+        # Pilot mode runs on the Node API only (backend/PILOT_PLAN.md O8).
+        if assignment and assignment.get('pilot') is True:
+            raise ApiError(403, 'Pilot mode is turned off on this server.')
+        if isinstance(body.get('studentId'), str) and PILOT_ID.match(body['studentId']):
+            raise ApiError(400, 'Pilot students can only be used on pilot assignments.')
 
     max_bytes = config.env_int('UPLOAD_MAX_BYTES', 10 * 1024 * 1024)
     files = body.get('files') if isinstance(body.get('files'), list) else []

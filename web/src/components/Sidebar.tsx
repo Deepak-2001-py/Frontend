@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { useAuth } from '../auth/AuthContext'
+import { FEATURES } from '../config'
 import { useDisplayName } from '../hooks/useDisplayName'
 import SidebarToggle, { useSidebarClosed } from './SidebarToggle'
 import '../styles/sidebar.css'
@@ -56,6 +57,19 @@ const NAV: Record<'student' | 'teacher', { items: NavItem[]; avatar: string; rol
   },
 }
 
+/**
+ * Pilot mode (features.pilot; backend/PILOT_PLAN.md): the teacher menu is the Pilot page and Settings;
+ * the results pages the pilot links to (grading run, student details) keep Pilot highlighted.
+ */
+const PILOT_NAV = {
+  ...NAV.teacher,
+  cta: { to: '/teacher/pilot/new', label: 'Start a pilot' },
+  items: [
+    { to: '/teacher/pilot', label: 'Pilot', icon: 'science', section: 'Menu', also: ['/teacher/assignments', '/teacher/student-details', '/teacher/question-correction', '/teacher/correction'] },
+    { to: '/teacher/settings', label: 'Settings', icon: 'settings' },
+  ],
+}
+
 /** Student/teacher sidebar — replaces nav.html + nav.js + component-loader.js. */
 export default function Sidebar() {
   const { session } = useAuth()
@@ -64,7 +78,7 @@ export default function Sidebar() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const [closed, setClosed] = useSidebarClosed()
-  const nav = NAV[session?.userType === 'teacher' ? 'teacher' : 'student']
+  const nav = session?.userType === 'teacher' ? (FEATURES.pilot ? PILOT_NAV : NAV.teacher) : NAV.student
 
   // Close menus on navigation and on any outside click.
   const [lastPath, setLastPath] = useState(pathname)
