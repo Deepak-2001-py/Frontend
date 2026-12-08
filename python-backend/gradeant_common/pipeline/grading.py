@@ -9,14 +9,13 @@ process_submission) with the plan's fixes:
 """
 import datetime
 import difflib
-import json
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from .. import grading as grading_table
 from ..config import env_float, env_int
-from . import PipelineInputError, prompts
+from . import PipelineInputError, jsontext, prompts
 from .llm import LLMError
 
 
@@ -186,20 +185,8 @@ def build_feedback_prompt(qa_item, marks, reasoning):
 
 def parse_marks(text, max_marks):
     """'{... "marks_awarded": n, "reasoning": "..."}' → (marks, reasoning). ValueError if unusable."""
-    start, end = text.find('{'), text.rfind('}') + 1
-    if start == -1 or end == 0 or end <= start:
-        raise ValueError('No JSON object in the reply')
-    blob = text[start:end]
-    try:
-        data = json.loads(blob)
-    except ValueError:
-        # The prompt's format block shows '{{ ... }}'; a model may echo the doubled braces.
-        if blob.startswith('{{') and blob.endswith('}}'):
-            data = json.loads(blob[1:-1])
-        else:
-            raise
-    if not isinstance(data, dict):
-        raise ValueError('Reply JSON is not an object')
+    # LaTeX in the reasoning (\sqrt, \frac...) is kept, never a parse failure: see jsontext.
+    data = jsontext.parse_object(text)
     marks = data.get('marks_awarded')
     if isinstance(marks, bool) or marks is None:
         raise ValueError('marks_awarded missing')
