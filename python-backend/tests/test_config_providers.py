@@ -1,5 +1,6 @@
 """config/app.yaml deployment switch on the Python side (same rules as the Node backend)."""
 import copy
+import re
 import os
 import sys
 
@@ -140,3 +141,48 @@ def test_features_follow_the_selected_target_and_are_validated(use_doc):
         use_doc(bad)
         with pytest.raises(RuntimeError, match=message.replace('.', r'\.')):
             config.app_config()
+
+
+def test_session_defaults_match_node():
+    """session (backend/SESSION_PLAN.md): the two copies of the defaults must not drift."""
+    import json
+    import re
+    node = open(os.path.join(ROOT, '..', 'backend', 'src', 'config', 'appConfig.js'), encoding='utf-8').read()
+    block = re.search(r'export const SESSION_DEFAULTS = (\{.*?\n\})', node, re.S).group(1)
+    js = re.sub(r'(\w+):', r'"\1":', block).replace("'", '"')
+    js = re.sub(r',(\s*[}\]])', r'\1', js)
+    assert json.loads(js) == config.SESSION_DEFAULTS
+
+
+def test_session_settings_follow_the_selected_target(use_doc):
+    doc = copy.deepcopy(shipped())
+    doc['deployment'] = 'hybrid'
+    use_doc(doc)
+    assert config.session_settings() == {
+        'idleMinutes': {'student': 30, 'teacher': 60, 'admin': 30},
+        'warnSeconds': 60,
+        'maxLifetimeHours': {'remember': 168, 'default': 12},
+        'refresh': True,
+    }
+    doc['deployment'] = 'aws'
+    use_doc(doc)
+    assert config.session_settings()['refresh'] is False
+    del doc['session']
+    del doc['deployments']['aws']['session']
+    use_doc(doc)
+    assert config.session_settings() == config.SESSION_DEFAULTS
+
+
+@pytest.mark.parametrize('mutate, message', [
+    (lambda d: d['session']['idleMinutes'].update(parent=10), 'session.idleMinutes.parent: unknown'),
+    (lambda d: d['session'].update(warnSeconds=5), 'session.warnSeconds must be a whole number from 10 to 600'),
+    (lambda d: d['session'].update(refresh='yes'), 'session.refresh must be true or false'),
+    (lambda d: d['session']['maxLifetimeHours'].update(default=True), 'maxLifetimeHours.default must be a whole number'),
+    (lambda d: d['deployments']['hybrid'].update(session={'idleMinutes': {'admin': 1}}), 'deployments.hybrid.session.warnSeconds must be shorter'),
+])
+def test_session_mistakes_stop_startup(use_doc, mutate, message):
+    doc = copy.deepcopy(shipped())
+    mutate(doc)
+    use_doc(doc)
+    with pytest.raises(RuntimeError, match=re.escape(message)):
+        config.app_config()

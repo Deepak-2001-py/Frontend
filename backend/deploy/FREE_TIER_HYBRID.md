@@ -173,6 +173,23 @@ The password is typed hidden, twice, and only its hash is stored. It never chang
 touches students or suspended accounts, and writes an Audit-log line. Logic and tests:
 `scripts/lib/account.mjs`, `test/createAccount.test.js`.
 
+## 7d. Sign-in sessions: idle sign-out, renewal while active (2026-12-08)
+
+`config/app.yaml` `session:` (details in `backend/SESSION_PLAN.md`):
+- **Idle sign-out:** no typing, clicking or scrolling for 30 min (students, admins) or 60 min (teachers)
+  signs the user out of every tab. A warning with **Stay signed in** shows 60 seconds before. It applies
+  with "Keep me signed in" too. Unsaved corrections are kept on that computer and offered back after
+  signing in again ("We kept the corrections you hadn't saved yet").
+- **Renewal:** while someone is active the site quietly swaps their token (`POST /auth/refresh`), so nobody
+  is thrown out at the 24-hour mark mid-correction. One sign-in lasts at most **7 days** with "Keep me
+  signed in", **12 hours** without; then the user signs in again (a notice warns 5 minutes before).
+- **Deploy order:** push once; Render (API) and Netlify (web) both redeploy. No SQL is needed
+  (`password_changed_at` lives in the users' `item` JSON). Sign-ins from before keep working.
+- **Check:** sign in, open the browser's dev tools → Network: after a few minutes of activity a
+  `POST /auth/refresh` answers 200. Leave a tab alone for 30 minutes: the warning, then "You were signed out".
+- **Undo without a code change:** `refresh: false` and/or `idleMinutes: { student: 0, teacher: 0, admin: 0 }`
+  in `config/app.yaml`, then push (the web reads these at build time).
+
 ## 8. Keep it awake, and keep an eye on it (plan O6)
 - **Render Free** sleeps after 15 idle minutes and takes about a minute to wake. **Supabase Free** pauses after a week without activity.
 - **Keep-alive:** a free external uptime monitor (for example UptimeRobot or cron-job.org) calling `GET /health/ready` every 14 minutes keeps both awake and records uptime. That's about 3,100 requests a month, the minimum that works.

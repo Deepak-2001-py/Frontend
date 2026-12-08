@@ -258,14 +258,22 @@ def _password_problem(password: str):
 LOGIN_TOKEN_EXPIRY = config.env_int("TOKEN_EXPIRY_SECONDS", 86400)
 
 
-def _issue_login_jwt(user_id: str, email: str) -> str:
-    """The HS256 JWT /auth/login issues (payload: user_id, email, exp, iat)."""
+def _issue_login_jwt(user_id: str, email: str, role: str = "") -> str:
+    """The HS256 JWT /auth/login issues (payload: user_id, email, exp, iat + the sign-in session
+    claims of backend/SESSION_PLAN.md: a new sign-in, not "remember me")."""
     jwt_key = _jwt_key()
     if not jwt_key:
         raise ApiError(500, "Server misconfigured: JWT_SECRET is not set.")
     iat = int(time.time())
     header_b64 = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
-    payload = {"user_id": user_id, "email": email, "exp": iat + LOGIN_TOKEN_EXPIRY, "iat": iat}
+    session = config.session_settings()
+    exp = iat + LOGIN_TOKEN_EXPIRY
+    if session["refresh"]:
+        exp = min(exp, iat + int(session["maxLifetimeHours"]["default"]) * 3600)
+    payload = {"user_id": user_id, "email": email, "exp": exp, "iat": iat,
+               "sid": str(uuid.uuid4()), "auth_time": iat, "rem": False, "pwv": 0}
+    if role:
+        payload["role"] = role
     payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signature = hmac.new(jwt_key.encode("utf-8"), f"{header_b64}.{payload_b64}".encode("ascii"), hashlib.sha256).digest()
     return f"{header_b64}.{payload_b64}.{_b64url_encode(signature)}"
@@ -697,7 +705,7 @@ def complete_first_login(payload, claims):
 
     return {
         # A normal login token, accepted by the app APIs and the admin console alike.
-        "token": _issue_login_jwt(user_id, email),
+        "token": _issue_login_jwt(user_id, email, invite["role"]),
         "userId": user_id,
         "role": invite["role"],
         "fullName": invite["full_name"],
@@ -776,9 +784,10 @@ def generate_temp_password(payload, claims):
         try:
             _table(LOGIN_USERS_TABLE).update_item(
                 Key={"email": reset_request["user_email"]},
-                UpdateExpression="SET password = :p, must_change_password = :true",
+                UpdateExpression="SET password = :p, must_change_password = :true, password_changed_at = :pc",
                 ConditionExpression=Attr("user_id").eq(reset_request["user_id"]),
-                ExpressionAttributeValues={":p": _hash_password_for_login(temp_password), ":true": True},
+                ExpressionAttributeValues={":p": _hash_password_for_login(temp_password), ":true": True,
+                                           ":pc": int(time.time() * 1000)},
             )
         except ClientError as exc:
             if not dynamo.is_conditional_check_failed(exc):

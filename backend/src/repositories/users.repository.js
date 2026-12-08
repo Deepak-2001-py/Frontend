@@ -19,11 +19,15 @@ export const setLastLogin = (email, at) =>
     ExpressionAttributeValues: { ':login_time': at },
   })
 
-export const setPassword = (email, passwordHash, at) =>
+/**
+ * password_changed_at (epoch milliseconds) is written with every new password: a sign-in that started
+ * before it can no longer be refreshed (POST /auth/refresh; backend/SESSION_PLAN.md).
+ */
+export const setPassword = (email, passwordHash, at, changedAt = Date.now()) =>
   users.update({
     Key: { email },
-    UpdateExpression: 'set password = :p, must_change_password = :f, updated_at = :t',
-    ExpressionAttributeValues: { ':p': passwordHash, ':f': false, ':t': at },
+    UpdateExpression: 'set password = :p, must_change_password = :f, updated_at = :t, password_changed_at = :pc',
+    ExpressionAttributeValues: { ':p': passwordHash, ':f': false, ':t': at, ':pc': changedAt },
   })
 
 export const setPhotoKey = (email, key) =>
@@ -37,10 +41,10 @@ export const setPhotoKey = (email, key) =>
 export const setTempPassword = (email, userId, passwordHash) =>
   users.update({
     Key: { email },
-    UpdateExpression: 'SET password = :p, must_change_password = :true',
+    UpdateExpression: 'SET password = :p, must_change_password = :true, password_changed_at = :pc',
     ConditionExpression: '#uid = :uid',
     ExpressionAttributeNames: { '#uid': 'user_id' },
-    ExpressionAttributeValues: { ':p': passwordHash, ':true': true, ':uid': userId },
+    ExpressionAttributeValues: { ':p': passwordHash, ':true': true, ':uid': userId, ':pc': Date.now() },
   })
 
 /** Account status ('active' | 'suspended'); a no-op when there's no login account for that email. */

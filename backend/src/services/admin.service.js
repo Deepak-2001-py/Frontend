@@ -280,7 +280,7 @@ async function completeFirstLogin(p) {
   await invites.update({ Key: { token: String(token) }, ...setFields({ consumed: true }) })
   return {
     // A normal login token, accepted by the app APIs and the admin console alike.
-    token: await issueLoginToken(invite.user_id, email),
+    token: await issueLoginToken(invite.user_id, email, { role: invite.role }),
     userId: invite.user_id,
     role: invite.role,
     fullName: invite.full_name,

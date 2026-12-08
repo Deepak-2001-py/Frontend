@@ -22,7 +22,13 @@ const SESSION_SECRET = 'parity-session-secret-0123456789abcdef'
 const PY_RESERVED_WORD_BUG =
   'Python bug fixed: lambda_admin.py completeFirstLogin writes "SET consumed", a DynamoDB reserved word, so it always fails with a 500'
 const INVALID_JSON = 'Malformed JSON is a 400 with the endpoint\'s usual error shape (Python returned a 500 with the parser\'s exception text)'
+const SESSIONS =
+  'Sign-in sessions (backend/SESSION_PLAN.md): login and change-password also return expiresAt/sessionEndsAt (change-password a new token too); POST /auth/refresh is new (the original Lambda answers 404, which the web app treats as "refresh off")'
 const KNOWN_DIFFERENCES = {
+  ...Object.fromEntries(
+    ['auth.login.ok', 'auth.login.afterSignup', 'auth.login.newPassword', 'auth.change.ok', 'auth.refresh.ok', 'auth.refresh.noToken',
+      'auth.refresh.expired', 'auth.refresh.noSignInTime', 'auth.refresh.bad'].map((name) => [name, SESSIONS]),
+  ),
   'grades.invalidJson': INVALID_JSON,
   'correct.invalidJson': 'Same 400; the message no longer echoes the JSON parser\'s exception text',
   'grades.update.noSummary': 'Python returned nothing (API Gateway answers 502); Node answers 404 with a message',
@@ -126,7 +132,7 @@ function mask(v, key) {
   if (Array.isArray(v)) return v.map((x) => mask(x))
   if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, mask(v[k], k)]))
   if (['token', 'tempPassword'].includes(key) && typeof v === 'string') return `<${key}>`
-  if (['timestamp', 'requestedAt'].includes(key) && typeof v === 'number' && v > RUNTIME_EPOCH) return `<${key}>`
+  if (['timestamp', 'requestedAt', 'expiresAt', 'sessionEndsAt'].includes(key) && typeof v === 'number' && v > RUNTIME_EPOCH) return `<${key}>`
   if (typeof v !== 'string') return v
   return v
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<jwt>')

@@ -62,6 +62,7 @@ api:
     signup: /signup
     login: /login
     logout: /logout
+    refresh: /refresh                # a fresh token for an active user (session.refresh)
     forgotPassword: /forgot-password
     changePassword: /change-password
     me: /me
@@ -88,6 +89,27 @@ pages:
 #  then can a teacher start grading. India has no daylight saving, so a fixed offset is exact.
 schedule:
   utcOffset: "+05:30"                # India Standard Time
+
+
+# ---------------------------------------------------------------------------
+#  Sign-in sessions (backend/SESSION_PLAN.md)
+# ---------------------------------------------------------------------------
+#  idleMinutes       sign a user out after this long with no typing, clicking or scrolling
+#                    (per role; 0 = never). Applies with "remember me" too: remember me only
+#                    keeps the sign-in after the browser is closed.
+#  warnSeconds       the "You'll be signed out in 60 seconds" warning shows this long before.
+#  maxLifetimeHours  the most one sign-in can last, however active the user is
+#                    (remember: "remember me" ticked; default: not ticked). Then sign in again.
+#  refresh           true: while someone is active the site quietly gets them a fresh token, so
+#                    they aren't thrown out at the token's 24 hours. false: the old behaviour.
+#  A target can override any of these under deployments.<name>.session. Without this section:
+#  no idle sign-out, no refresh (how GradeAnt worked before). Compiled into the web bundle.
+#  Undo without a code change: refresh: false and/or idleMinutes 0, then rebuild the web app.
+session:
+  idleMinutes: { student: 30, teacher: 60, admin: 30 }
+  warnSeconds: 60
+  maxLifetimeHours: { remember: 168, default: 12 }    # 7 days / 12 hours
+  refresh: true
 
 
 # ---------------------------------------------------------------------------
@@ -268,6 +290,9 @@ deployments:
       invites: true
       classCodes: false
       inviteLinks: false             # invites are emailed (SES)
+    session:
+      refresh: false                 # the original auth Lambda has no /auth/refresh; idle sign-out
+                                     # still works (it runs in the browser)
   hybrid:
     providers:
       database: supabase

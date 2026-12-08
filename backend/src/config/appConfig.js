@@ -84,12 +84,28 @@ export const PROVIDERS = {
  * reads the same file) always agree. See backend/CLASS_CODE_PLAN.md §1.6.
  */
 export const FEATURES = { invites: true, classCodes: false, inviteLinks: false }
+/**
+ * Sign-in sessions (top-level `session:` in app.yaml, optionally overridden per target with
+ * `deployments.<name>.session`). A file without them keeps today's behaviour: no idle sign-out,
+ * no refresh, and the 24-hour token is the only limit. See backend/SESSION_PLAN.md.
+ *   idleMinutes       per role; 0 = never signed out for being idle
+ *   warnSeconds       how long before an idle sign-out the warning shows
+ *   maxLifetimeHours  the most one sign-in can last, even with refreshes (remember me / not)
+ *   refresh           active users get a fresh token before theirs runs out (POST /auth/refresh)
+ */
+export const SESSION_DEFAULTS = {
+  idleMinutes: { student: 0, teacher: 0, admin: 0 },
+  warnSeconds: 60,
+  maxLifetimeHours: { remember: 168, default: 24 },
+  refresh: false,
+}
+const LIFETIMES = ['remember', 'default']
 export const DEFAULT_DEPLOYMENT = 'aws'
 export const AWS_PROVIDERS = { database: 'dynamodb', ai: 'gemini', email: 'ses', secrets: 'aws', grading: 'lambda' }
 const URL_OVERRIDES = ['web', 'api', 'upload', 'corsOrigins']
 
 const API_PATHS = ['health', 'healthReady', 'upload', 'grades', 'corrections', 'marks', 'workflow', 'admin', 'contact']
-const AUTH_PATHS = ['base', 'signup', 'login', 'logout', 'forgotPassword', 'changePassword', 'me', 'profilePhoto']
+const AUTH_PATHS = ['base', 'signup', 'login', 'logout', 'refresh', 'forgotPassword', 'changePassword', 'me', 'profilePhoto']
 
 export function findAppConfigFile(backendRoot, env = process.env) {
   const candidates = [
@@ -171,6 +187,72 @@ function readTarget(name, target, problems) {
   return { providers, features, urls: isObject(urls) ? urls : {}, warnings }
 }
 
+const isWhole = (v, min, max) => Number.isInteger(v) && v >= min && v <= max
+
+/** Checks one `session` mapping (the top-level one or a target's override); returns the given keys. */
+function checkSession(where, given, problems) {
+  if (given === undefined) return {}
+  if (!isObject(given)) {
+    problems.push(`${where} must be a mapping`)
+    return {}
+  }
+  const out = {}
+  for (const [key, value] of Object.entries(given)) {
+    if (key === 'idleMinutes' || key === 'maxLifetimeHours') {
+      const names = key === 'idleMinutes' ? ROLES : LIFETIMES
+      const [min, max] = key === 'idleMinutes' ? [0, 1440] : [1, 2160]
+      if (!isObject(value)) {
+        problems.push(`${where}.${key} must be a mapping of ${names.join(', ')}`)
+        continue
+      }
+      for (const [name, n] of Object.entries(value)) {
+        if (!names.includes(name)) problems.push(`${where}.${key}.${name}: unknown (expected ${names.join(', ')})`)
+        else if (!isWhole(n, min, max)) problems.push(`${where}.${key}.${name} must be a whole number from ${min} to ${max} (got ${JSON.stringify(n)})`)
+      }
+      out[key] = value
+    } else if (key === 'warnSeconds') {
+      if (!isWhole(value, 10, 600)) problems.push(`${where}.warnSeconds must be a whole number from 10 to 600 (got ${JSON.stringify(value)})`)
+      out[key] = value
+    } else if (key === 'refresh') {
+      if (typeof value !== 'boolean') problems.push(`${where}.refresh must be true or false (got ${JSON.stringify(value)})`)
+      out[key] = value
+    } else {
+      problems.push(`${where}.${key}: unknown setting (expected ${Object.keys(SESSION_DEFAULTS).join(', ')})`)
+    }
+  }
+  return out
+}
+
+/** Defaults ← top-level `session` ← the target's `session`, key by key. */
+function mergeSession(...layers) {
+  const out = structuredClone(SESSION_DEFAULTS)
+  for (const layer of layers) {
+    for (const [key, value] of Object.entries(layer)) {
+      out[key] = isObject(value) ? { ...out[key], ...value } : value
+    }
+  }
+  return out
+}
+
+/** Every target's merged session settings must make sense together (warning shorter than the idle time). */
+function readSessions(doc, problems) {
+  const top = checkSession('session', doc.session, problems)
+  const targets = isObject(doc.deployments) ? doc.deployments : {}
+  const merged = {}
+  for (const [name, target] of Object.entries(targets)) {
+    const own = checkSession(`deployments.${name}.session`, isObject(target) ? target.session : undefined, problems)
+    merged[name] = mergeSession(top, own)
+  }
+  merged[''] = mergeSession(top)
+  for (const [name, s] of Object.entries(merged)) {
+    const idle = Object.values(s.idleMinutes).filter((m) => Number.isInteger(m) && m > 0)
+    if (idle.length && Number.isInteger(s.warnSeconds) && s.warnSeconds >= Math.min(...idle) * 60) {
+      problems.push(`${name ? `deployments.${name}.` : ''}session.warnSeconds must be shorter than the shortest idleMinutes`)
+    }
+  }
+  return merged
+}
+
 /** Checks a parsed app.yaml for `mode`; returns the normalised config or throws listing every problem. */
 export function validateAppConfig(raw, mode) {
   const problems = []
@@ -178,6 +260,7 @@ export function validateAppConfig(raw, mode) {
   if (!isObject(raw)) problems.push('the file is empty or not a YAML mapping')
 
   const deployment = readDeployment(doc, problems)
+  const sessions = readSessions(doc, problems)
 
   // urls.<mode>; in production the selected deployment's `urls` are merged over them.
   const baseUrls = isObject(doc.urls) ? doc.urls[mode] : undefined
@@ -275,6 +358,7 @@ export function validateAppConfig(raw, mode) {
     permissions,
     features: { ...deployment.features },
     schedule: { utcOffset: String(schedule.utcOffset) },
+    session: sessions[deployment.name] ?? sessions[''],
     deployment: { name: deployment.name, providers: deployment.providers, features: { ...deployment.features }, warnings },
   }
 }

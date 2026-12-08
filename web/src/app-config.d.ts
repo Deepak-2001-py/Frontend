@@ -14,6 +14,7 @@ interface AppConfig {
       signup: string
       login: string
       logout: string
+      refresh: string
       forgotPassword: string
       changePassword: string
       me: string
@@ -31,6 +32,15 @@ interface AppConfig {
   roles: Record<'student' | 'teacher' | 'admin', AppConfigRole>
   /** Feature switches of the selected deployment target (app.yaml deployments.<name>.features). */
   features: { invites: boolean; classCodes: boolean; inviteLinks: boolean }
+  /** Sign-in session settings (app.yaml session, merged with deployments.<name>.session). */
+  session: AppSessionConfig
+}
+
+interface AppSessionConfig {
+  idleMinutes: Record<'student' | 'teacher' | 'admin', number>
+  warnSeconds: number
+  maxLifetimeHours: { remember: number; default: number }
+  refresh: boolean
 }
 
 declare const __APP_CONFIG__: AppConfig

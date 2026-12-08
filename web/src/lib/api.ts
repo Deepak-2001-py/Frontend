@@ -1,6 +1,7 @@
 import { API, API_BASE_URL } from '../config'
 import { apiCache } from './apiCache'
 import { clearSession, getToken } from './session'
+import { flushBeforeSessionEnds } from './sessionEvents'
 
 export class ApiError extends Error {
   readonly status: number
@@ -34,13 +35,23 @@ export function unwrapLambda<T>(data: unknown): T {
 
 let expiring = false
 
-function handleExpiredSession() {
+/**
+ * Ends the sign-in on this tab and goes to the page that explains why: /session-expired (the server
+ * refused the token) or /signed-out?reason=... (idle, or signed out in another tab). Unsaved work is
+ * saved locally first (lib/sessionEvents.ts), so it can be put back after signing in again.
+ */
+export function endSession(page: 'expired' | 'idle' | 'elsewhere' | 'manual' = 'expired') {
   if (expiring) return
   expiring = true
+  flushBeforeSessionEnds()
   clearSession()
   const here = window.location.pathname + window.location.search
-  window.location.assign(`/session-expired?returnTo=${encodeURIComponent(here)}`)
+  const returnTo = `returnTo=${encodeURIComponent(here)}`
+  if (page === 'manual') window.location.assign('/login')
+  else window.location.assign(page === 'expired' ? `/session-expired?${returnTo}` : `/signed-out?reason=${page}&${returnTo}`)
 }
+
+const handleExpiredSession = () => endSession('expired')
 
 /**
  * True when the API route looks undeployed rather than failing inside a Lambda:

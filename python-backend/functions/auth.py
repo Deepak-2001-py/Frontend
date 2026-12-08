@@ -1,6 +1,6 @@
 """POST /auth/* — Lambda gradeant-auth (handler auth.lambda_handler).
 
-signup, login, logout, forgot-password, change-password, me, profile-photo.
+signup, login, logout, refresh, forgot-password, change-password, me, profile-photo.
 Errors are {"message": ...}. Same behaviour as backend/src/services/auth.service.js.
 Login tokens are HS256 JWTs signed with the shared key from gradeant_common.secrets
 (Secrets Manager in production); there is no built-in fallback key.
@@ -96,21 +96,34 @@ def verify_password(stored_password, provided_password):
     print(f"Password verification result: {result}")
     return result
 
-def generate_token(user_id, email):
-    """Generate JWT token for authenticated users"""
-    print(f"Generating JWT token for user: {email} (ID: {user_id})")
-    payload = {
-        'user_id': user_id,
-        'email': email,
-        'exp': int(time.time()) + TOKEN_EXPIRY,
-        'iat': int(time.time())
-    }
+def max_lifetime_seconds(remember):
+    """Seconds one sign-in may last (app.yaml session.maxLifetimeHours), by "remember me"."""
+    return int(config.session_settings()['maxLifetimeHours']['remember' if remember else 'default']) * 3600
+
+
+def issue_session(user_id, email, role=None, remember=False, auth_time=None, sid=None, pwv=0):
+    """A login token for one sign-in session, same claims as issueSession in backend/src/lib/tokens.js
+    (sid, auth_time, rem, role, pwv; backend/SESSION_PLAN.md). exp is TOKEN_EXPIRY from now but, with
+    session.refresh on, never past auth_time + the cap. Returns {token, expiresAt, sessionEndsAt}."""
+    iat = int(time.time())
+    start = int(auth_time if auth_time is not None else iat)
+    sliding = bool(config.session_settings()['refresh'])
+    cap = start + max_lifetime_seconds(remember)
+    exp = min(iat + TOKEN_EXPIRY, cap) if sliding else iat + TOKEN_EXPIRY
+    payload = {'user_id': user_id, 'email': email, 'exp': exp, 'iat': iat, 'sid': sid or str(uuid.uuid4()),
+               'auth_time': start, 'rem': bool(remember), 'pwv': int(pwv or 0)}
+    if role:
+        payload['role'] = role
     key = secrets.jwt_secret()
     if not key:
         raise RuntimeError('JWT_SECRET is not configured (set JWT_SECRET_ARN)')
-    token = jwt.encode(payload, key, algorithm='HS256')
-    print("JWT token generated successfully")
-    return token
+    return {'token': jwt.encode(payload, key, algorithm='HS256'), 'expiresAt': exp, 'sessionEndsAt': cap if sliding else exp}
+
+
+def generate_token(user_id, email, role=None, remember=False, pwv=0):
+    """Generate JWT token for authenticated users"""
+    print("Generating JWT token")
+    return issue_session(user_id, email, role=role, remember=remember, pwv=pwv)['token']
 
 def verify_token(token):
     """Verify JWT token"""
@@ -193,7 +206,7 @@ def signup(event):
         print(f"User {email} saved successfully")
         
         # Generate token
-        token = generate_token(user_id, email)
+        token = generate_token(user_id, email, role=userRole)
         
         print(f"Signup successful for user: {email}")
         return {
@@ -286,7 +299,10 @@ def login(event):
 
         # Generate token
         print("Password verified, generating token")
-        token = generate_token(user['user_id'], user['email'])
+        # "Remember me" (rememberMe: true) picks the longer session.maxLifetimeHours.remember cap.
+        session = issue_session(user['user_id'], user['email'], role=Role, remember=body.get('rememberMe') is True,
+                                pwv=int(user.get('password_changed_at') or 0))
+        token = session['token']
         
         # Update last login timestamp
         print(f"Updating last login timestamp for user {email}")
@@ -316,7 +332,9 @@ def login(event):
                 "email": user['email'],
                 'must_change_password': bool(user.get('must_change_password', False)),
                 'photoUrl': photo_view_url(user),
-                'token': token
+                'token': token,
+                'expiresAt': session['expiresAt'],
+                'sessionEndsAt': session['sessionEndsAt'],
             })
         }
     
@@ -497,6 +515,55 @@ def forgot_password(event):
         print(f"Forgot password error: {str(e)}")
         return respond(500, {'message': 'Could not submit your request. Please try again.'})
 
+def _bearer(event):
+    headers = {k.lower(): v for k, v in (event.get('headers') or {}).items()}
+    auth_header = headers.get('authorization') or ''
+    return auth_header[len('Bearer '):].strip() if auth_header.startswith('Bearer ') else ''
+
+
+def refresh(event):
+    """POST /auth/refresh: a fresh token for the same sign-in (same rules and replies as refresh() in
+    backend/src/services/auth.service.js; backend/SESSION_PLAN.md). 404 when session.refresh is off."""
+    if not config.session_settings()['refresh']:
+        return respond(404, {'message': 'Not Found'})
+
+    def again(reason, message='Please sign in again.'):
+        print(json.dumps({'level': 'info', 'msg': f'refresh refused: {reason}'}))
+        return respond(401, {'message': message})
+
+    try:
+        payload = verify_token(_bearer(event))
+        if not payload:
+            return again('expired or invalid token')
+        auth_time = payload.get('auth_time', payload.get('iat'))
+        if not isinstance(auth_time, (int, float)) or isinstance(auth_time, bool) or auth_time <= 0:
+            return again('token has no sign-in time')
+        auth_time = int(auth_time)
+        user = table.get_item(Key={'email': payload['email']}).get('Item') if payload.get('email') else None
+        if not user or user.get('user_id') != payload.get('user_id'):
+            return again('account no longer exists')
+        if user.get('status') == 'suspended':
+            return again('account suspended', 'This account is suspended. Contact your administrator.')
+        if payload.get('role') and payload['role'] != user.get('userRole'):
+            return again('role changed')
+        changed_at = int(user.get('password_changed_at') or 0)
+        # pwv pins the password this sign-in started with; older tokens have none.
+        if 'pwv' in payload:
+            password_changed = int(payload.get('pwv') or 0) != changed_at
+        else:
+            password_changed = changed_at > (auth_time + 1) * 1000
+        if password_changed:
+            return again('password changed')
+        remember = payload.get('rem') is True
+        if time.time() >= auth_time + max_lifetime_seconds(remember):
+            return again('session reached its time limit', 'Your sign-in has reached its time limit. Please sign in again.')
+        return respond(200, issue_session(user['user_id'], user['email'], role=user.get('userRole'), remember=remember,
+                                          auth_time=auth_time, sid=payload.get('sid'), pwv=changed_at))
+    except Exception as e:
+        print(f"Refresh error: {type(e).__name__}")
+        return respond(500, {'message': 'Could not renew your sign-in.'})
+
+
 def change_password(event):
     """Authenticated change. Also clears the must-change flag set by an admin-issued temp password."""
     try:
@@ -516,16 +583,22 @@ def change_password(event):
         if new == current:
             return respond(400, {'message': 'Choose a password different from your current one.'})
 
+        changed_at = int(time.time() * 1000)
         table.update_item(
             Key={'email': user['email']},
-            UpdateExpression='set password = :p, must_change_password = :f, updated_at = :t',
+            UpdateExpression='set password = :p, must_change_password = :f, updated_at = :t, password_changed_at = :pc',
             ExpressionAttributeValues={
                 ':p': base64.b64encode(hash_password(new)).decode('utf-8'),
                 ':f': False,
-                ':t': datetime.now().isoformat()
+                ':t': datetime.now().isoformat(),
+                ':pc': changed_at,
             }
         )
-        return respond(200, {'message': 'Password updated.'})
+        # Other sign-ins of this account can no longer be refreshed; this one carries on with a new token.
+        payload = verify_token(_bearer(event)) or {}
+        session = issue_session(user['user_id'], user['email'], role=user.get('userRole'),
+                                remember=payload.get('rem') is True, pwv=changed_at)
+        return respond(200, {'message': 'Password updated.', **session})
     except Exception as e:
         print(f"Change password error: {str(e)}")
         return respond(500, {'message': 'Could not update your password. Please try again.'})
@@ -605,6 +678,7 @@ def _route(event):
         base + paths.get('signup', '/signup'): signup,
         base + paths.get('login', '/login'): login,
         base + paths.get('logout', '/logout'): logout,
+        base + paths.get('refresh', '/refresh'): refresh,
         base + paths.get('forgotPassword', '/forgot-password'): forgot_password,
         base + paths.get('changePassword', '/change-password'): change_password,
         base + paths.get('me', '/me'): me,

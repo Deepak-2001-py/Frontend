@@ -1,5 +1,6 @@
 import { API } from '../config'
 import { apiRequest } from './api'
+import { replaceToken } from './session'
 
 export interface MeResponse {
   user_id: string
@@ -16,8 +17,16 @@ export function requestPasswordReset(email: string) {
   return apiRequest<{ message: string }>(API.auth.forgotPassword, { auth: false, body: { email } })
 }
 
-export function changePassword(currentPassword: string, newPassword: string) {
-  return apiRequest<{ message: string }>(API.auth.changePassword, { body: { currentPassword, newPassword } })
+/**
+ * Changing the password ends renewals of this account's other sign-ins; this one carries on with the
+ * new token the reply brings (older servers send none, and the current token keeps working).
+ */
+export async function changePassword(currentPassword: string, newPassword: string) {
+  const reply = await apiRequest<{ message: string; token?: string; sessionEndsAt?: number }>(API.auth.changePassword, {
+    body: { currentPassword, newPassword },
+  })
+  if (reply?.token) replaceToken(reply.token, reply.sessionEndsAt)
+  return reply
 }
 
 export function fetchMe() {

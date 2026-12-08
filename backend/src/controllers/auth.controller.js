@@ -4,6 +4,7 @@ import { bodyOf, handle } from './respond.js'
 
 export const signup = handle((req) => auth.signup(bodyOf(req)), 'Error creating user')
 export const login = handle((req) => auth.login(bodyOf(req)), 'Error during login')
+export const refresh = handle((req) => auth.refresh(req.get('authorization')), 'Could not renew your sign-in.')
 export const logout = handle((req) => auth.logout(req.get('authorization')), 'Error during logout')
 export const forgotPassword = handle((req) => auth.forgotPassword(bodyOf(req)), 'Could not submit your request. Please try again.')
 export const changePassword = handle(

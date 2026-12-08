@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import RequireRole from './auth/RequireRole'
 import { PAGES } from './config'
 import NotFound from './pages/NotFound'
-import { Logout, MultipleLogin, SessionExpired, Unauthorized } from './pages/session/SessionPages'
+import { Logout, MultipleLogin, SessionExpired, SignedOut, Unauthorized } from './pages/session/SessionPages'
 
 // Each page is its own chunk, so a student never downloads the admin console.
 const Login = lazy(() => import('./pages/auth/Login'))
@@ -91,6 +91,7 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/logout" element={<Logout />} />
         <Route path="/session-expired" element={<SessionExpired />} />
+        <Route path="/signed-out" element={<SignedOut />} />
         <Route path="/unauthorized" element={<Unauthorized />} />
         <Route path="/multiple-login" element={<MultipleLogin />} />
         {/* Old static-site URLs (bookmarks, old links) → their React pages. */}

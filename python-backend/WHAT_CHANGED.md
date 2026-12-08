@@ -328,3 +328,11 @@ first...`), that day is over at midnight on the school's clock (`config/app.yaml
 and Grading run page share `GradingReadinessPanel` (change the due date, see counts, confirm when some
 students haven't finished, "Grade new papers" for late ones).
 
+## 15. Update: idle sign-out and sign-ins that stay alive while used (2026-12-08)
+
+Same as the Node backend (`backend/SESSION_PLAN.md`): `functions/auth.py` issues tokens with the sign-in
+claims (`sid`, `auth_time`, `rem`, `role`, `pwv`; `issue_session`), reads `rememberMe`, returns
+`expiresAt`/`sessionEndsAt`, and adds `POST /auth/refresh` (same checks and replies). Change-password and the
+admin temp password write `password_changed_at`; change-password returns a new token. `gradeant_common/config.py`
+validates the new `session:` section of `config/app.yaml` (`session_settings()`, defaults pinned to Node's).
+Tests: `tests/test_session_refresh.py`, `tests/test_config_providers.py`. Parity vs Node: 0 differences.

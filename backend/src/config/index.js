@@ -146,6 +146,7 @@ const config = {
     // Feature switches of the selected deployment target (invites, classCodes; lib/permissions.js).
     features: { ...app.features },
     schedule: { ...app.schedule },
+    session: structuredClone(app.session),
   },
 
   // The selected config/app.yaml deployment target and its providers (see driver() above).

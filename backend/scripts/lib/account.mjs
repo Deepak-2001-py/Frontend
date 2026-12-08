@@ -43,7 +43,8 @@ export async function upsertAccount(query, { email, role, name, password }) {
       userId = existing.user_id
       role = existing.userRole
       name = existing.name ?? ''
-      const item = { ...existing, password: loginHash, must_change_password: false, updated_at: at }
+      // password_changed_at: sign-ins from before the new password can't be refreshed (SESSION_PLAN.md).
+      const item = { ...existing, password: loginHash, must_change_password: false, updated_at: at, password_changed_at: Date.now() }
       await query('update gradeant.users set item = $2::jsonb where email = $1', [email, JSON.stringify(item)])
     } else {
       if (!ACCOUNT_ROLES.includes(role)) throw new Error(`Role must be one of: ${ACCOUNT_ROLES.join(', ')}.`)

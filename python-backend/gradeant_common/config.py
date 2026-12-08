@@ -180,6 +180,7 @@ def _validate(doc, current_mode):
                     problems.append(f'permissions.{area}.{op}: {", ".join(extra)} can\'t be given this (supported: {", ".join(supported) or "none"})')
 
     _validate_deployments(doc, problems)
+    _validate_sessions(doc, problems)
 
     if problems:
         raise RuntimeError(f'Invalid config/app.yaml ({current_mode}):\n  - ' + '\n  - '.join(problems))
@@ -235,6 +236,77 @@ def _validate_deployments(doc, problems):
         problems.append('deployment must be the name of one of the targets under deployments')
     elif name not in targets and not (name == DEFAULT_DEPLOYMENT and not targets):
         problems.append(f'deployment: "{name}" is not defined under deployments (defined: {", ".join(targets) or "none"})')
+
+
+# Sign-in sessions (top-level `session:`, overridable per target): same names, defaults and checks as
+# SESSION_DEFAULTS in backend/src/config/appConfig.js (pinned by tests). backend/SESSION_PLAN.md.
+SESSION_DEFAULTS = {
+    'idleMinutes': {'student': 0, 'teacher': 0, 'admin': 0},
+    'warnSeconds': 60,
+    'maxLifetimeHours': {'remember': 168, 'default': 24},
+    'refresh': False,
+}
+_LIFETIMES = ('remember', 'default')
+
+
+def _whole(v, lo, hi):
+    return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def _check_session(where, given, problems):
+    if given is None:
+        return {}
+    if not isinstance(given, dict):
+        problems.append(f'{where} must be a mapping')
+        return {}
+    for key, value in given.items():
+        if key in ('idleMinutes', 'maxLifetimeHours'):
+            names, lo, hi = (ROLES, 0, 1440) if key == 'idleMinutes' else (_LIFETIMES, 1, 2160)
+            if not isinstance(value, dict):
+                problems.append(f'{where}.{key} must be a mapping of {", ".join(names)}')
+                continue
+            for name, n in value.items():
+                if name not in names:
+                    problems.append(f'{where}.{key}.{name}: unknown (expected {", ".join(names)})')
+                elif not _whole(n, lo, hi):
+                    problems.append(f'{where}.{key}.{name} must be a whole number from {lo} to {hi} (got {n!r})')
+        elif key == 'warnSeconds':
+            if not _whole(value, 10, 600):
+                problems.append(f'{where}.warnSeconds must be a whole number from 10 to 600 (got {value!r})')
+        elif key == 'refresh':
+            if not isinstance(value, bool):
+                problems.append(f'{where}.refresh must be true or false (got {value!r})')
+        else:
+            problems.append(f'{where}.{key}: unknown setting (expected {", ".join(SESSION_DEFAULTS)})')
+    return given
+
+
+def _merge_session(*layers):
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in SESSION_DEFAULTS.items()}
+    for layer in layers:
+        for key, value in (layer or {}).items():
+            out[key] = {**out[key], **value} if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
+
+
+def _validate_sessions(doc, problems):
+    top = _check_session('session', doc.get('session'), problems)
+    targets = doc.get('deployments') if isinstance(doc.get('deployments'), dict) else {}
+    merged = {'': _merge_session(top)}
+    for name, target in targets.items():
+        own = _check_session(f'deployments.{name}.session', target.get('session') if isinstance(target, dict) else None, problems)
+        merged[name] = _merge_session(top, own)
+    for name, s in merged.items():
+        idle = [m for m in (s.get('idleMinutes') or {}).values() if _whole(m, 1, 1440)]
+        if idle and _whole(s.get('warnSeconds'), 10, 600) and s['warnSeconds'] >= min(idle) * 60:
+            problems.append(f'{"deployments." + name + "." if name else ""}session.warnSeconds must be shorter than the shortest idleMinutes')
+
+
+def session_settings():
+    """The selected target's sign-in session settings (defaults ← session ← deployments.<t>.session)."""
+    doc = app_config()
+    target = (doc.get('deployments') or {}).get(doc.get('deployment', DEFAULT_DEPLOYMENT)) or {}
+    return _merge_session(doc.get('session') or {}, target.get('session') or {})
 
 
 def providers():

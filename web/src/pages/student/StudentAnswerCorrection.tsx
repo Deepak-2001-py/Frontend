@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import AlertStack from '../../components/AlertStack'
 import AppShell from '../../components/AppShell'
-import { EditorCard, useCorrectionDrafts, type Draft } from '../../components/correction/CorrectionEditor'
+import { DraftRestoreBanner, EditorCard, useCorrectionDrafts, type Draft } from '../../components/correction/CorrectionEditor'
+import { draftKey } from '../../lib/draftStore'
 import QuestionScroller from '../../components/correction/QuestionScroller'
 import PageScope from '../../components/PageScope'
 import { useAlerts } from '../../hooks/useAlerts'
@@ -33,6 +34,7 @@ const isEdited = (a: Answer, d: Draft | undefined) => !!d && d.text !== getText(
 
 const getLatex = (a: Answer) => !!a.is_latex || looksLikeMath(a.student_answer ?? '')
 const getBlank = (a: Answer) => a.blank === true
+const answerId = (a: Answer) => `${a.evaluation_id}|${a.question_number}|${a.subpart ?? ''}`
 
 async function saveAnswer(a: Answer, d: Draft, { blank }: { blank: boolean }): Promise<string> {
   const correction = blank
@@ -60,13 +62,16 @@ export default function StudentAnswerCorrection() {
   const [loading, setLoading] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [savingAll, setSavingAll] = useState(false)
-  const { items: answers, drafts, setItems, updateDraft, saveOne } = useCorrectionDrafts<Answer>({
+  const { items: answers, drafts, setItems, updateDraft, saveOne, restorable, restoreDrafts, discardDrafts } = useCorrectionDrafts<Answer>({
     getText,
     getLatex,
     getBlank,
     save: saveAnswer,
     emptyMessage: "Answer can't be empty.",
     savingMessage: 'Saving…',
+    // Unsaved edits are kept on this computer for this student and paper (lib/draftStore.ts).
+    draftKey: session?.userId && loaded ? draftKey(session.userId, 'answers', loaded.assignmentId, loaded.qpId) : null,
+    itemId: answerId,
   })
   const markCorrected = (a: Answer, d: Draft): Answer => ({ ...a, student_answer: d.text, is_latex: d.latex, blank: d.blank, status: 'corrected' })
 
@@ -227,6 +232,10 @@ export default function StudentAnswerCorrection() {
                   )}
 
                   <AlertStack alerts={alerts} onDismiss={dismiss} />
+
+                  {restorable && (
+                    <DraftRestoreBanner count={restorable.items.length} savedAt={restorable.savedAt} onRestore={restoreDrafts} onDiscard={discardDrafts} />
+                  )}
 
                   {processing && (
                     <div className="processing-state" style={{ display: 'block' }}>

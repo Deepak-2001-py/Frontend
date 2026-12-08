@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import AlertStack from '../../components/AlertStack'
 import AppShell from '../../components/AppShell'
-import { EditorCard, useCorrectionDrafts, type Draft } from '../../components/correction/CorrectionEditor'
+import { DraftRestoreBanner, EditorCard, useCorrectionDrafts, type Draft } from '../../components/correction/CorrectionEditor'
+import { useAuth } from '../../auth/AuthContext'
+import { draftKey } from '../../lib/draftStore'
 import PageScope from '../../components/PageScope'
 import { useAlerts } from '../../hooks/useAlerts'
 import { apiCache } from '../../lib/apiCache'
@@ -25,6 +27,7 @@ interface Question {
 const LAST_QUERY_KEY = 'lastQuery:questionCorrection'
 const getText = (q: Question) => q.question ?? ''
 const getLatex = (q: Question) => !!q.is_latex || looksLikeMath(q.question ?? '')
+const questionId = (q: Question) => `${q.question_number}|${q.subpart ?? ''}`
 const markReviewed = (q: Question, d: Draft): Question => ({ ...q, question: d.text, is_latex: d.latex, question_reviewed: true })
 
 /**
@@ -34,6 +37,7 @@ const markReviewed = (q: Question, d: Draft): Question => ({ ...q, question: d.t
  * post-grading Manual Grading worklist.
  */
 export default function TeacherQuestionCorrection() {
+  const { session } = useAuth()
   const [params] = useSearchParams()
   const { alerts, show, dismiss } = useAlerts(6000)
 
@@ -44,9 +48,12 @@ export default function TeacherQuestionCorrection() {
   const [processing, setProcessing] = useState(false)
   const [savingAll, setSavingAll] = useState(false)
 
-  const { items: questions, drafts, setItems, updateDraft, saveOne } = useCorrectionDrafts<Question>({
+  const { items: questions, drafts, setItems, updateDraft, saveOne, restorable, restoreDrafts, discardDrafts } = useCorrectionDrafts<Question>({
     getText,
     getLatex,
+    // Unsaved edits are kept on this computer for this teacher and paper (lib/draftStore.ts).
+    draftKey: session?.userId && loaded ? draftKey(session.userId, 'questions', loaded.assignmentId, loaded.qpId) : null,
+    itemId: questionId,
     emptyMessage: "Question text can't be empty.",
     savingMessage: 'Saving to whole class…',
     save: async (q, d) => {
@@ -188,6 +195,10 @@ export default function TeacherQuestionCorrection() {
                   )}
 
                   <AlertStack alerts={alerts} onDismiss={dismiss} />
+
+                  {restorable && (
+                    <DraftRestoreBanner count={restorable.items.length} savedAt={restorable.savedAt} onRestore={restoreDrafts} onDiscard={discardDrafts} />
+                  )}
 
                   {processing && (
                     <div className="processing-state" style={{ display: 'block' }}>

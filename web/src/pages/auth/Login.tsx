@@ -11,6 +11,8 @@ interface LoginResponse {
   user_id: string
   userRole?: UserRole
   name?: string
+  /** Epoch seconds: when this sign-in can no longer be renewed (newer servers only). */
+  sessionEndsAt?: number
   [key: string]: unknown
 }
 
@@ -51,12 +53,13 @@ export default function Login() {
     try {
       const data = await apiRequest<LoginResponse>(API.auth.login, {
         auth: false,
-        body: { email: typedEmail, password, userType },
+        // rememberMe picks the longer sign-in limit (app.yaml session.maxLifetimeHours.remember).
+        body: { email: typedEmail, password, userType, rememberMe: remember },
       })
       if (!data?.token) throw new Error('The server sent an unexpected response. Try again.')
 
       const role = data.userRole || userType
-      login({ token: data.token, userId: data.user_id, userType: role, userName: data.name ?? 'User', userData: data }, remember)
+      login({ token: data.token, userId: data.user_id, userType: role, userName: data.name ?? 'User', userData: data }, remember, data.sessionEndsAt)
       setMessage({ text: `Welcome back${data.name ? `, ${data.name}` : ''}. Opening your dashboard…`, tone: 'success' })
 
       // A temporary password (issued after an admin approves a reset) must be replaced first.

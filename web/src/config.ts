@@ -23,6 +23,7 @@ export const API = {
     signup: auth.base + auth.signup,
     login: auth.base + auth.login,
     logout: auth.base + auth.logout,
+    refresh: auth.base + auth.refresh,
     forgotPassword: auth.base + auth.forgotPassword,
     changePassword: auth.base + auth.changePassword,
     me: auth.base + auth.me,
@@ -39,6 +40,12 @@ export const WORKFLOW_PATH: string = import.meta.env.VITE_WORKFLOW_PATH || app.a
  * The API enforces the same switches; these only decide what the screens show.
  */
 export const FEATURES: { invites: boolean; classCodes: boolean; inviteLinks: boolean } = app.features
+
+/**
+ * Sign-in sessions (app.yaml session; backend/SESSION_PLAN.md): idle sign-out per role, the warning
+ * before it, the longest one sign-in may last, and whether active users get a fresh token.
+ */
+export const SESSION: AppSessionConfig = app.session
 
 /** Web app pages the backend links to (app.yaml pages section). */
 export const PAGES = app.pages

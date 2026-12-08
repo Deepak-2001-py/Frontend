@@ -7,7 +7,7 @@ import { HttpError, badRequest, reply, unauthorized } from '../lib/errors.js'
 import { hashLoginPassword, passwordProblem, verifyLoginPassword } from '../lib/passwords.js'
 import { canSignUp, roleLabel, selfSignupRoles } from '../lib/permissions.js'
 import { isoNaive } from '../lib/py.js'
-import { decodeLoginToken, issueLoginToken } from '../lib/tokens.js'
+import { decodeLoginToken, issueLoginToken, issueSession, maxLifetimeSeconds } from '../lib/tokens.js'
 import { pendingResetRequestsFor, resetRequests } from '../repositories/admin.repository.js'
 import { getUserByEmail, putUser, setLastLogin, setPassword, setPhotoKey } from '../repositories/users.repository.js'
 
@@ -95,7 +95,7 @@ export async function signup(body) {
     userRole,
     name,
     email,
-    token: await issueLoginToken(userId, email),
+    token: await issueLoginToken(userId, email, { role: userRole }),
   })
 }
 
@@ -130,7 +130,14 @@ export async function login(body) {
   // Checked after the password so the message can't be used to probe which accounts exist.
   if (user.status === 'suspended') throw new HttpError(403, 'This account is suspended. Contact your administrator.')
 
-  const token = await issueLoginToken(user.user_id, user.email)
+  // "Remember me" (rememberMe: true) picks the longer session.maxLifetimeHours.remember cap.
+  const { token, expiresAt, sessionEndsAt } = await issueSession({
+    userId: user.user_id,
+    email: user.email,
+    role: accountRole,
+    remember: body?.rememberMe === true,
+    pwv: user.password_changed_at,
+  })
   await setLastLogin(user.email, isoNaive())
   return {
     message: 'Login successful',
@@ -141,7 +148,51 @@ export async function login(body) {
     must_change_password: Boolean(user.must_change_password),
     photoUrl: await photoViewUrl(user),
     token,
+    expiresAt,
+    sessionEndsAt,
   }
+}
+
+/**
+ * POST /auth/refresh (backend/SESSION_PLAN.md): a fresh token for the same sign-in. The browser calls
+ * it only while the user is active; the server enforces the hard limits. Refused (401 → sign in again)
+ * when the token is expired or invalid, the account is gone or suspended, its role or password changed
+ * since this sign-in, or the sign-in has reached session.maxLifetimeHours. 404 when session.refresh is off.
+ */
+export async function refresh(authorization) {
+  if (!config.app.session.refresh) throw new HttpError(404, 'Not Found')
+  const token = authorization?.startsWith('Bearer ') ? authorization.slice('Bearer '.length).trim() : ''
+  const { payload } = await decodeLoginToken(token)
+  const again = (reason, message = 'Please sign in again.') => {
+    console.log(JSON.stringify({ level: 'info', msg: `refresh refused: ${reason}` }))
+    return unauthorized(message)
+  }
+  if (!payload) throw again('expired or invalid token')
+  const authTime = Number(payload.auth_time ?? payload.iat)
+  if (!Number.isFinite(authTime) || authTime <= 0) throw again('token has no sign-in time')
+  const user = payload.email ? await getUserByEmail(payload.email) : null
+  if (!user || user.user_id !== payload.user_id) throw again('account no longer exists')
+  if (user.status === 'suspended') throw again('account suspended', 'This account is suspended. Contact your administrator.')
+  if (payload.role && payload.role !== user.userRole) throw again('role changed')
+  const changedAt = Number(user.password_changed_at ?? 0)
+  // pwv pins the password this sign-in started with. Older tokens have none: refused if the password
+  // changed after the second they were signed in.
+  const passwordChanged = payload.pwv !== undefined ? Number(payload.pwv) !== changedAt : changedAt > (authTime + 1) * 1000
+  if (passwordChanged) throw again('password changed')
+  const remember = payload.rem === true
+  if (Date.now() / 1000 >= authTime + maxLifetimeSeconds(remember)) {
+    throw again('session reached its time limit', 'Your sign-in has reached its time limit. Please sign in again.')
+  }
+  const { token: next, expiresAt, sessionEndsAt } = await issueSession({
+    userId: user.user_id,
+    email: user.email,
+    role: user.userRole,
+    remember,
+    authTime,
+    sid: payload.sid,
+    pwv: changedAt,
+  })
+  return { token: next, expiresAt, sessionEndsAt }
 }
 
 export async function logout(authorization) {
@@ -192,8 +243,18 @@ export async function changePassword(token, body) {
   const problem = passwordProblem(next)
   if (problem) throw badRequest(problem)
   if (next === current) throw badRequest('Choose a password different from your current one.')
-  await setPassword(user.email, await hashLoginPassword(next), isoNaive())
-  return { message: 'Password updated.' }
+  const changedAt = Date.now()
+  await setPassword(user.email, await hashLoginPassword(next), isoNaive(), changedAt)
+  // Other sign-ins of this account can no longer be refreshed; this one carries on with a new token.
+  const { payload } = await decodeLoginToken(token)
+  const session = await issueSession({
+    userId: user.user_id,
+    email: user.email,
+    role: user.userRole,
+    remember: payload?.rem === true,
+    pwv: changedAt,
+  })
+  return { message: 'Password updated.', ...session }
 }
 
 /** Fresh copy of the account fields the profile page shows. */

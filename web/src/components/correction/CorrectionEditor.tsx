@@ -1,6 +1,8 @@
-import { useCallback, useRef, useState, type UIEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type UIEvent } from 'react'
 import MathPreview from '../MathPreview'
+import { clearDrafts, pruneOldDrafts, readDrafts, writeDrafts, type StoredDraft } from '../../lib/draftStore'
 import { looksLikeMath, unbalancedMath } from '../../lib/mathText'
+import { isSessionEnding, onSessionEnding, setUnsavedWork } from '../../lib/sessionEvents'
 
 /** Per-card editing state. */
 export interface Draft {
@@ -27,18 +29,128 @@ export function useCorrectionDrafts<T>(opts: {
   save: (item: T, draft: Draft, opts: { blank: boolean }) => Promise<string>
   emptyMessage: string
   savingMessage: string
+  /**
+   * Where unsaved edits are kept on this computer (lib/draftStore.ts draftKey: user + page + paper),
+   * or null to keep nothing. With `itemId` (a stable id per card), edits survive a sign-out or a
+   * closed tab and can be put back (`restorable`, `restoreDrafts`, `discardDrafts`).
+   */
+  draftKey?: string | null
+  itemId?: (item: T) => string
 }) {
-  const { getText, getLatex, getBlank, save, emptyMessage, savingMessage } = opts
+  const { getText, getLatex, getBlank, save, emptyMessage, savingMessage, draftKey = null, itemId } = opts
   const [items, setItemsState] = useState<T[]>([])
   const [drafts, setDrafts] = useState<Draft[]>([])
+  /** Kept edits found for this paper, waiting for "Put them back" / "Discard". */
+  const [restorable, setRestorable] = useState<{ items: StoredDraft[]; savedAt: number } | null>(null)
+
+  // Each load gets a number; kept edits are looked up once per load and key (the page may know
+  // which paper it loaded a render after the items arrive). Nothing is written or cleared for a
+  // load until that lookup has run, so a fresh load never wipes edits it hasn't offered back yet.
+  const [loadCount, setLoadCount] = useState(0)
+  const loadedItems = useRef<T[]>([])
+  const checkedFor = useRef('')
+  const loadKey = `${draftKey}#${loadCount}`
 
   const setItems = useCallback(
     (list: T[]) => {
+      loadedItems.current = list
       setItemsState(list)
       setDrafts(list.map((i) => newDraft(getText(i), getLatex(i), getBlank?.(i) ?? false)))
+      setRestorable(null)
+      setLoadCount((n) => n + 1)
     },
     [getText, getLatex, getBlank],
   )
+
+  // Kept edits for cards that exist and still differ from what the server has.
+  useEffect(() => {
+    const list = loadedItems.current
+    if (draftKey && itemId && list.length) {
+      const stored = readDrafts(draftKey)
+      const ids = new Map(list.map((i) => [itemId(i), getText(i)]))
+      const usable = stored?.items.filter((d) => ids.has(d.id) && ids.get(d.id) !== d.text) ?? []
+      setRestorable(stored && usable.length ? { items: usable, savedAt: stored.savedAt } : null)
+    }
+    checkedFor.current = `${draftKey}#${loadCount}`
+  }, [draftKey, loadCount, itemId, getText])
+
+  /** The edited, unsaved cards right now. */
+  const editedNow = useCallback(
+    (list: T[], ds: Draft[]): StoredDraft[] =>
+      itemId
+        ? list.flatMap((item, i) => {
+            const d = ds[i]
+            return d && !d.saving && d.text !== getText(item) ? [{ id: itemId(item), text: d.text, latex: d.latex }] : []
+          })
+        : [],
+    [getText, itemId],
+  )
+
+  // Latest values for the synchronous flush when the sign-in ends.
+  const latest = useRef({ items, drafts, restorable, loadCount })
+  useEffect(() => {
+    latest.current = { items, drafts, restorable, loadCount }
+  }, [items, drafts, restorable, loadCount])
+
+  useEffect(() => {
+    pruneOldDrafts()
+  }, [])
+
+  // Keep edits 2 seconds after typing stops (and say whether there are any, for the idle warning).
+  // Not while kept edits are waiting for an answer: that would overwrite them.
+  useEffect(() => {
+    if (!draftKey) return
+    const edited = editedNow(items, drafts)
+    setUnsavedWork(draftKey, edited.length > 0)
+    if (restorable || checkedFor.current !== loadKey) return
+    const timer = window.setTimeout(() => writeDrafts(draftKey, edited), 2000)
+    return () => window.clearTimeout(timer)
+  }, [draftKey, items, drafts, restorable, editedNow, loadKey])
+
+  // Sign-out (idle, expired, another tab): keep the edits right now.
+  useEffect(() => {
+    if (!draftKey) return
+    const off = onSessionEnding(() => {
+      const { items: list, drafts: ds, restorable: waiting } = latest.current
+      if (!waiting && checkedFor.current === `${draftKey}#${latest.current.loadCount}`) writeDrafts(draftKey, editedNow(list, ds))
+    })
+    return () => {
+      off()
+      setUnsavedWork(draftKey, false)
+    }
+  }, [draftKey, editedNow])
+
+  // Closing or reloading the tab with unsaved edits asks first (never when the sign-in is ending).
+  const hasEdits = editedNow(items, drafts).length > 0
+  useEffect(() => {
+    if (!hasEdits) return
+    const ask = (e: BeforeUnloadEvent) => {
+      if (isSessionEnding()) return
+      const now = latest.current
+      if (draftKey && !now.restorable && checkedFor.current === `${draftKey}#${now.loadCount}`) writeDrafts(draftKey, editedNow(now.items, now.drafts))
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [hasEdits, draftKey, editedNow])
+
+  const restoreDrafts = useCallback(() => {
+    if (!restorable || !itemId) return
+    const byId = new Map(restorable.items.map((d) => [d.id, d]))
+    setDrafts((ds) =>
+      ds.map((d, i) => {
+        const kept = items[i] ? byId.get(itemId(items[i])) : undefined
+        return kept ? { ...d, text: kept.text, latex: kept.latex, blank: false, message: 'Put back. Not saved yet.', messageKind: '' } : d
+      }),
+    )
+    setRestorable(null)
+  }, [restorable, items, itemId])
+
+  const discardDrafts = useCallback(() => {
+    if (draftKey) clearDrafts(draftKey)
+    setRestorable(null)
+  }, [draftKey])
 
   const updateDraft = useCallback(
     (i: number, patch: Partial<Draft>) => setDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, ...patch } : d))),
@@ -69,7 +181,37 @@ export function useCorrectionDrafts<T>(opts: {
     }
   }
 
-  return { items, drafts, setItems, updateDraft, saveOne }
+  return { items, drafts, setItems, updateDraft, saveOne, restorable, restoreDrafts, discardDrafts }
+}
+
+/** "We kept the corrections you hadn't saved yet": shown when kept edits exist for this paper. */
+export function DraftRestoreBanner({
+  count,
+  savedAt,
+  onRestore,
+  onDiscard,
+}: {
+  count: number
+  savedAt: number
+  onRestore: () => void
+  onDiscard: () => void
+}) {
+  const when = new Date(savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  return (
+    <div className="ce-restore" role="status">
+      <p>
+        We kept {count === 1 ? 'a correction' : `${count} corrections`} you hadn't saved yet (from {when}).
+      </p>
+      <div className="ce-restore-actions">
+        <button type="button" className="btn btn-primary" onClick={onRestore}>
+          Put {count === 1 ? 'it' : 'them'} back
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={onDiscard}>
+          Discard
+        </button>
+      </div>
+    </div>
+  )
 }
 
 interface CardProps {

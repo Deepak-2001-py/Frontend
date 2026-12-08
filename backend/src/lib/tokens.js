@@ -1,8 +1,9 @@
 // Two token formats, both inherited from the Python Lambdas:
-//  - HS256 JWTs issued by /auth/login (payload: user_id, email, iat, exp)
+//  - HS256 JWTs issued by /auth/login (payload: user_id, email, iat, exp, plus the sign-in
+//    session claims below; tokens without them, from before, still work)
 //  - the admin console's own HMAC session tokens, issued by completeFirstLogin:
 //    base64url(json(claims)) + "." + hex(hmac_sha256(that base64 string))
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import jwt from 'jsonwebtoken'
 import { getJwtSecret, getSessionTokenSecret } from '../aws/secrets.js'
 import config from '../config/index.js'
@@ -10,10 +11,35 @@ import { unauthorized } from './errors.js'
 
 const nowSeconds = () => Math.floor(Date.now() / 1000)
 
-export async function issueLoginToken(userId, email) {
+export async function issueLoginToken(userId, email, session = {}) {
+  return (await issueSession({ userId, email, ...session })).token
+}
+
+/** Seconds one sign-in may last (app.yaml session.maxLifetimeHours), by "remember me". */
+export const maxLifetimeSeconds = (remember) =>
+  config.app.session.maxLifetimeHours[remember ? 'remember' : 'default'] * 3600
+
+/**
+ * A login token for one sign-in session (backend/SESSION_PLAN.md):
+ *   sid        random id of this sign-in, kept through refreshes (room for "sign out everywhere")
+ *   auth_time  when the user typed their password; refreshes keep it, so the session has a hard end
+ *   rem        "remember me" was ticked (picks maxLifetimeHours.remember / .default)
+ *   role       the role signed in with; a refresh after a role change is refused
+ *   pwv        the account's password_changed_at when this sign-in started (0 = never changed);
+ *              a refresh after the password changes is refused
+ * exp is TOKEN_EXPIRY_SECONDS from now, but with session.refresh on never past auth_time + the cap.
+ * → { token, expiresAt, sessionEndsAt } (epoch seconds; sessionEndsAt = when refreshes stop).
+ */
+export async function issueSession({ userId, email, role, remember = false, authTime, sid, pwv = 0 }) {
   const iat = nowSeconds()
-  const payload = { user_id: userId, email, exp: iat + config.auth.tokenExpirySeconds, iat }
-  return jwt.sign(payload, await getJwtSecret(), { algorithm: 'HS256' })
+  const start = authTime ?? iat
+  const sliding = config.app.session.refresh
+  const cap = start + maxLifetimeSeconds(remember)
+  const exp = sliding ? Math.min(iat + config.auth.tokenExpirySeconds, cap) : iat + config.auth.tokenExpirySeconds
+  const payload = { user_id: userId, email, exp, iat, sid: sid ?? randomUUID(), auth_time: start, rem: Boolean(remember), pwv: Number(pwv) || 0 }
+  if (role) payload.role = role
+  const token = jwt.sign(payload, await getJwtSecret(), { algorithm: 'HS256' })
+  return { token, expiresAt: exp, sessionEndsAt: sliding ? cap : exp }
 }
 
 /** Payload of a valid login JWT, or a reason it's invalid: 'expired' | 'invalid'. */

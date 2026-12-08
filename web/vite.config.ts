@@ -7,7 +7,7 @@ import { parse } from 'yaml'
 
 // config/app.yaml (the main config, at the repo root) → __APP_CONFIG__ in the
 // bundle. Only the public parts are compiled in: this mode's URLs, the API
-// paths, web pages, each role's label and signup options, and the feature switches. Restart
+// paths, web pages, each role's label and signup options, the feature switches and the session settings. Restart
 // `npm run dev` after editing the file.
 function loadAppConfig(mode: string) {
   const file = path.resolve(process.env.APP_CONFIG_FILE || path.join(__dirname, '..', 'config', 'app.yaml'))
@@ -33,7 +33,17 @@ function loadAppConfig(mode: string) {
     classCodes: switches.classCodes ?? false,
     inviteLinks: switches.inviteLinks ?? false,
   }
-  return { urls: { api: urls.api, upload: urls.upload || '' }, api: doc.api, pages: doc.pages, roles, features }
+  // Sign-in sessions (backend/SESSION_PLAN.md): defaults ← session ← deployments.<target>.session,
+  // the same merge as the backend. The backend validates the values at startup.
+  const own = doc?.deployments?.[doc?.deployment ?? 'aws']?.session ?? {}
+  const top = doc?.session ?? {}
+  const session = {
+    idleMinutes: { student: 0, teacher: 0, admin: 0, ...(top.idleMinutes ?? {}), ...(own.idleMinutes ?? {}) },
+    warnSeconds: own.warnSeconds ?? top.warnSeconds ?? 60,
+    maxLifetimeHours: { remember: 168, default: 24, ...(top.maxLifetimeHours ?? {}), ...(own.maxLifetimeHours ?? {}) },
+    refresh: own.refresh ?? top.refresh ?? false,
+  }
+  return { urls: { api: urls.api, upload: urls.upload || '' }, api: doc.api, pages: doc.pages, roles, features, session }
 }
 
 // The page stylesheets in src/styles/pages/ are the original per-page CSS

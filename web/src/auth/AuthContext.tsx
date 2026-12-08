@@ -3,7 +3,7 @@ import { clearSession, loadSession, patchUserData, saveSession, type Session } f
 
 interface AuthValue {
   session: Session | null
-  login: (s: Omit<Session, 'loginTime'>, remember: boolean) => Session
+  login: (s: Omit<Session, 'loginTime'>, remember: boolean, sessionEndsAt?: number) => Session
   logout: () => void
   /** Merge fields (e.g. photoUrl, must_change_password) into the stored login data. */
   updateUserData: (patch: Record<string, unknown>) => void
@@ -14,8 +14,8 @@ const AuthContext = createContext<AuthValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(loadSession)
 
-  const login = useCallback((s: Omit<Session, 'loginTime'>, remember: boolean) => {
-    const saved = saveSession(s, remember)
+  const login = useCallback((s: Omit<Session, 'loginTime'>, remember: boolean, sessionEndsAt?: number) => {
+    const saved = saveSession(s, remember, sessionEndsAt)
     setSession(saved)
     return saved
   }, [])

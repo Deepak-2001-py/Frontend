@@ -6,7 +6,7 @@ import path from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
-import { validateAppConfig } from '../src/config/appConfig.js'
+import { SESSION_DEFAULTS, validateAppConfig } from '../src/config/appConfig.js'
 
 const FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../config/app.yaml')
 // The file as shipped, with the deployment switch pinned to aws: these checks are about the
@@ -152,5 +152,63 @@ describe('config/app.yaml feature switches (backend/CLASS_CODE_PLAN.md §1.6)', 
     fails((d) => (d.permissions.workflow.joinClass = ['teacher']), /joinClass: teacher can't be given this/)
     fails((d) => (d.permissions.workflow.listClassCodes = ['student']), /listClassCodes: student can't be given this/)
     fails((d) => delete d.permissions.workflow.regenerateClassCode, /regenerateClassCode is missing/)
+  })
+})
+
+describe('config/app.yaml sign-in sessions (backend/SESSION_PLAN.md)', () => {
+  const hybrid = () => ({ ...shipped(), deployment: 'hybrid' })
+
+  test('shipped: hybrid signs idle users out and refreshes active ones; aws keeps refresh off', () => {
+    for (const mode of ['development', 'test', 'production']) {
+      assert.deepEqual(validateAppConfig(hybrid(), mode).session, {
+        idleMinutes: { student: 30, teacher: 60, admin: 30 },
+        warnSeconds: 60,
+        maxLifetimeHours: { remember: 168, default: 12 },
+        refresh: true,
+      }, mode)
+    }
+    const aws = validateAppConfig(shipped(), 'production').session
+    assert.equal(aws.refresh, false)
+    assert.equal(aws.idleMinutes.student, 30)
+    assert.equal(validateAppConfig(shipped(), 'production').api.auth.refresh, '/refresh')
+  })
+
+  test('without the section nothing changes: no idle sign-out, no refresh, 24-hour cap', () => {
+    const doc = shipped()
+    delete doc.session
+    delete doc.deployments.aws.session
+    assert.deepEqual(validateAppConfig(doc, 'production').session, SESSION_DEFAULTS)
+    assert.deepEqual(SESSION_DEFAULTS, {
+      idleMinutes: { student: 0, teacher: 0, admin: 0 }, warnSeconds: 60, maxLifetimeHours: { remember: 168, default: 24 }, refresh: false,
+    })
+  })
+
+  test('a target overrides single values and keeps the rest', () => {
+    const doc = hybrid()
+    doc.deployments.hybrid.session = { idleMinutes: { admin: 15 }, warnSeconds: 30 }
+    const s = validateAppConfig(doc, 'production').session
+    assert.deepEqual(s.idleMinutes, { student: 30, teacher: 60, admin: 15 })
+    assert.equal(s.warnSeconds, 30)
+    assert.equal(s.refresh, true)
+  })
+
+  test('mistakes stop startup, in any target', () => {
+    fails((d) => (d.session.idleMinutes.parent = 10), /session\.idleMinutes\.parent: unknown/)
+    fails((d) => (d.session.idleMinutes.student = -1), /idleMinutes\.student must be a whole number from 0 to 1440/)
+    fails((d) => (d.session.idleMinutes.student = 2.5), /idleMinutes\.student must be a whole number/)
+    fails((d) => (d.session.warnSeconds = 5), /warnSeconds must be a whole number from 10 to 600/)
+    fails((d) => (d.session.maxLifetimeHours.default = 0), /maxLifetimeHours\.default must be a whole number from 1/)
+    fails((d) => (d.session.refresh = 'yes'), /session\.refresh must be true or false/)
+    fails((d) => (d.session.timeout = 5), /session\.timeout: unknown setting/)
+    fails((d) => (d.session = [1]), /session must be a mapping/)
+    fails((d) => (d.deployments.hybrid.session = { refresh: 1 }), /deployments\.hybrid\.session\.refresh must be true or false/)
+    fails((d) => (d.deployments.hybrid.session = { idleMinutes: { admin: 1 }, warnSeconds: 60 }), /deployments\.hybrid\.session\.warnSeconds must be shorter/)
+    fails((d) => delete d.api.auth.refresh, /api\.auth\.refresh must be a path/)
+  })
+
+  test('0 turns idle sign-out off for that role and is not checked against the warning', () => {
+    const doc = hybrid()
+    doc.session.idleMinutes = { student: 0, teacher: 0, admin: 0 }
+    assert.equal(validateAppConfig(doc, 'production').session.idleMinutes.student, 0)
   })
 })

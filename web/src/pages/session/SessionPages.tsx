@@ -68,6 +68,45 @@ export function Logout() {
 }
 
 /**
+ * Shown after an idle sign-out (auth/sessionKeeper.ts: no activity for app.yaml session.idleMinutes),
+ * or when this sign-in was signed out in another tab. Unsaved corrections were kept on this computer.
+ */
+export function SignedOut() {
+  const { logout } = useAuth()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const returnTo = params.get('returnTo')
+  const idle = params.get('reason') !== 'elsewhere'
+  return (
+    <StateShell
+      title="Signed out"
+      icon={idle ? 'bedtime' : 'logout'}
+      tone="info"
+      heading={idle ? 'You were signed out' : 'You signed out in another tab'}
+      actions={
+        <button
+          type="button"
+          className="lp-btn lp-btn-primary lp-btn-lg"
+          onClick={() => {
+            logout()
+            navigate('/login' + (returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''), { replace: true })
+          }}
+        >
+          Sign in again
+        </button>
+      }
+    >
+      <p>
+        {idle
+          ? 'You were away for a while, so we signed you out to keep your account safe on this computer.'
+          : 'Signing out in one tab signs you out of every tab.'}{' '}
+        Sign in again to carry on where you left off.
+      </p>
+    </StateShell>
+  )
+}
+
+/**
  * Shown when the server rejects the sign-in token (lib/api.ts): it expired
  * (after 24 hours), the account was suspended, or it was signed out elsewhere.
  */
