@@ -200,9 +200,12 @@ def regrade(payload):
         # A correction that rewrote the answer (not just fixed OCR) goes to the teacher's review queue:
         # a low `confidence` is what gradeant-workflow flags (FLAG_CONFIDENCE), until the teacher accepts it.
         review, similarity = grading.needs_review(row.get('ocr_answer'), row.get('student_answer'))
+        reason = grading.CORRECTION_FLAG_REASON
+        if row.get('answer_blank') is True:
+            review, similarity, reason = True, 0.0, grading.BLANK_FLAG_REASON
         if review:
             flagged += 1
-            fields.update({'confidence': round(similarity, 2), 'flag_reason': grading.CORRECTION_FLAG_REASON})
+            fields.update({'confidence': round(similarity, 2), 'flag_reason': reason})
             remove = ('flag_resolved_at', 'flag_resolved_by', 'flag_resolution')
         grading_table.patch_row(row['evaluation_id'], fields, remove)  # DynamoDB UpdateItem or Supabase RPC
     answer_with = 'standard_answer' if any(p.get('standard_answer') for p in pairs) else 'without_standard_answer'

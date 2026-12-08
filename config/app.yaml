@@ -137,6 +137,7 @@ permissions:
 
   # /correctanswer
   corrections:
+    getSheetLink: [student, teacher, admin]            # the uploaded PDF: students only their own
     getAnswersForCorrection: [student, teacher, admin] # students: only their own
     submitAnswerCorrections: [student]                 # before the paper is graded
     getQuestionsForCorrection: [teacher, admin]

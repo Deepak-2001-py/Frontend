@@ -24,6 +24,7 @@ _EVERYONE = [_S, _T, _A]
 SUPPORTED = {
     'grades': {'getSingleStudentGrade': _EVERYONE, 'getAllStudentGrades': _TEACHERS, 'updateStudentGrade': _TEACHERS},
     'corrections': {
+        'getSheetLink': _EVERYONE,
         'getAnswersForCorrection': _EVERYONE,
         'submitAnswerCorrections': [_S],
         'getQuestionsForCorrection': _TEACHERS,

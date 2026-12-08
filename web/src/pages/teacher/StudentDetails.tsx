@@ -7,6 +7,7 @@ import PageScope from '../../components/PageScope'
 import QuestionViewer, { FeedbackToggle } from '../../components/grades/QuestionViewer'
 import ScoreHero from '../../components/grades/ScoreHero'
 import { useAlerts } from '../../hooks/useAlerts'
+import { openAnswerSheet } from '../../lib/correction'
 import { apiRequest } from '../../lib/api'
 import { apiCache } from '../../lib/apiCache'
 import {
@@ -515,6 +516,20 @@ export default function StudentDetails() {
                   </nav>
 
                   <h1>Student Assignment Details</h1>
+                  {query.student_id && query.assignment_id && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ marginBottom: 12 }}
+                      onClick={() =>
+                        void openAnswerSheet(query.assignment_id as string, query.student_id as string).catch((err: Error) =>
+                          show(`Couldn't open the answer sheet: ${err.message}`, 'danger'),
+                        )
+                      }
+                    >
+                      <i className="fas fa-file-pdf" /> View original answer sheet
+                    </button>
+                  )}
 
                   <div className="sub-tab-content active">
                     {worklistLink && (

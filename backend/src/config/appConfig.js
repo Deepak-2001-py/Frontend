@@ -26,6 +26,7 @@ const EVERYONE = [S, T, A]
 export const SUPPORTED = {
   grades: { getSingleStudentGrade: EVERYONE, getAllStudentGrades: TEACHERS, updateStudentGrade: TEACHERS },
   corrections: {
+    getSheetLink: EVERYONE,
     getAnswersForCorrection: EVERYONE,
     submitAnswerCorrections: [S],
     getQuestionsForCorrection: TEACHERS,

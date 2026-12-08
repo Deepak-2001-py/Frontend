@@ -314,6 +314,9 @@ def detail_rows(results, assignment_id, qp_id, student_id, *, graded):
 
 
 CORRECTION_FLAG_REASON = 'answer_rewritten_after_ocr'
+# The student confirmed "I left this blank": the teacher checks the sheet before the 0 counts (the reader
+# may have missed the page: nothing was read, so there is no OCR text to compare).
+BLANK_FLAG_REASON = 'student_marked_blank'
 _COMPARE_CHARS = 4000  # cap the text compared (difflib is quadratic in the worst case)
 
 

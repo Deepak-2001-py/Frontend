@@ -13,7 +13,7 @@ import re
 
 from gradeant_common import dynamo, grading, qp_questions
 from gradeant_common.dispatch import operations
-from gradeant_common.pipeline import PipelineInputError, qp_schema
+from gradeant_common.pipeline import PipelineInputError, paths, qp_schema, s3io
 from gradeant_common.http import ApiError, create_response
 from gradeant_common.ownership import RANK, can_manage, first_owner, owner_resolver, rank
 
@@ -429,7 +429,42 @@ def submit_question_corrections(body, caller):
     return create_response(207 if errors else 200, response)
 
 
+SHEET_LINK_TTL = 300
+
+
+def get_sheet_link(body, caller):
+    """A short-lived private link to a student's uploaded answer PDF (same rules as Node's getSheetLink):
+    a student gets only their own; a teacher only for an assignment they manage; admins any."""
+    assignment_id = body.get('assignment_id')
+    if not assignment_id:
+        raise ApiError(400, 'assignment_id is required')
+    student_id = body.get('student_id')
+    if caller['role'] == 'student':
+        if student_id and student_id != caller['user_id']:
+            raise ApiError(403, 'You can only view your own answer sheet.')
+        student_id = caller['user_id']
+    elif caller['role'] not in ('teacher', 'admin'):
+        raise ApiError(403, 'Not allowed.')
+    if not student_id:
+        raise ApiError(400, 'student_id is required')
+    item = dynamo.from_dynamo(dynamo.table('assignments').get_item(Key={'assignment_id': assignment_id}).get('Item'))
+    if not item:
+        raise ApiError(404, 'Assignment not found.')
+    if caller['role'] != 'student' and not can_manage(caller, assignment_id, item.get('teacher_id')):
+        raise ApiError(403, "This answer sheet belongs to a different teacher's class.")
+    try:
+        bucket = paths.pipeline_bucket()
+    except PipelineInputError:
+        raise ApiError(503, 'Answer sheets are not available on this server.') from None
+    key = paths.Layout(paths.pipeline_root(), assignment_id, item.get('qp_id')).original_pdf(str(student_id))
+    if not s3io.exists(bucket, key):
+        raise ApiError(404, 'No uploaded answer sheet was found for this assignment.')
+    url = s3io.s3().generate_presigned_url('get_object', Params={'Bucket': bucket, 'Key': key}, ExpiresIn=SHEET_LINK_TTL)
+    return create_response(200, {'url': url, 'expires_in': SHEET_LINK_TTL})
+
+
 OPERATIONS = {
+    'getSheetLink': get_sheet_link,
     'getAnswersForCorrection': get_answers_for_correction,
     'submitAnswerCorrections': submit_answer_corrections,
     'getQuestionsForCorrection': get_questions_for_correction,

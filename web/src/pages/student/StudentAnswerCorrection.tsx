@@ -8,7 +8,7 @@ import QuestionScroller from '../../components/correction/QuestionScroller'
 import PageScope from '../../components/PageScope'
 import { useAlerts } from '../../hooks/useAlerts'
 import { apiCache } from '../../lib/apiCache'
-import { correctionRequest, requireSaved } from '../../lib/correction'
+import { correctionRequest, openAnswerSheet, requireSaved } from '../../lib/correction'
 import '../../styles/themes/aesthetic.css'
 import '../../styles/pages/student-answer-correction.css'
 import { looksLikeMath } from '../../lib/mathText'
@@ -155,6 +155,16 @@ export default function StudentAnswerCorrection() {
   }
 
   const reload = () => loaded && runLoad(loaded.assignmentId, loaded.qpId, true)
+
+  /** The PDF the student uploaded, to check answers (and blanks) against the paper. */
+  async function viewSheet() {
+    if (!loaded) return
+    try {
+      await openAnswerSheet(loaded.assignmentId)
+    } catch (err) {
+      show(`Couldn't open your answer sheet: ${(err as Error).message}`, 'danger')
+    }
+  }
   const savedCount = answers.filter((a) => a.status === 'corrected').length
 
   return (
@@ -239,6 +249,9 @@ export default function StudentAnswerCorrection() {
                         <span className="correction-count">
                           {answers.length} question{answers.length === 1 ? '' : 's'}
                         </span>
+                        <button type="button" className="btn btn-secondary" onClick={() => void viewSheet()}>
+                          <i className="fas fa-file-pdf" /> View my answer sheet
+                        </button>
                       </div>
 
                       <QuestionScroller
@@ -261,6 +274,7 @@ export default function StudentAnswerCorrection() {
                               onChange={(patch) => updateDraft(i, patch)}
                               onSave={() => void saveOne(i, markCorrected)}
                               onConfirmBlank={() => void saveOne(i, markCorrected, { blank: true })}
+                              onViewSheet={() => void viewSheet()}
                             />
                           )
                         }}

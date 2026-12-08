@@ -3,11 +3,14 @@
 //   Student: getAnswersForCorrection / submitAnswerCorrections (OCR'd answer text)
 //   Teacher: getQuestionsForCorrection / submitQuestionCorrections (parsed question
 //            text, fanned out to every student's denormalised copy)
-import { HttpError, isConditionalCheckFailed, badRequest, conflict, forbidden, reply } from '../lib/errors.js'
+import { storage } from '../aws/s3.js'
+import config from '../config/index.js'
+import { HttpError, isConditionalCheckFailed, badRequest, conflict, forbidden, notFound, reply } from '../lib/errors.js'
 import { isoNaive, pyStr, sortBy, truthy } from '../lib/py.js'
 import { getRow, studentRows, updateRow } from '../repositories/grading.repository.js'
 import * as wf from '../repositories/workflow.repository.js'
 import { canManage, firstOwner, ownerResolver } from './ownership.js'
+import { pipelineKey } from './upload.service.js'
 import { RANK, gradingRows, qpState, rank } from './workflow/context.js'
 import { mergeEdits, totalMarks, writeSchemaFiles } from './workflow/qpSchema.js'
 
@@ -448,7 +451,43 @@ export async function submitQuestionCorrections(body, caller) {
   return reply(errors.length ? 207 : 200, response)
 }
 
+// ---- The uploaded answer sheet, to check answers (and blanks) against the paper -----------------
+
+export const SHEET_LINK_TTL = 300
+
+/**
+ * A short-lived private link to a student's uploaded answer PDF. A student gets only their own; a
+ * teacher only for an assignment they manage; admins any. The link expires in SHEET_LINK_TTL seconds.
+ */
+export async function getSheetLink(body, caller) {
+  const { assignment_id: assignmentId } = body
+  if (!truthy(assignmentId)) throw badRequest('assignment_id is required')
+  let studentId = body.student_id
+  if (caller.role === 'student') {
+    if (truthy(studentId) && studentId !== caller.user_id) throw forbidden('You can only view your own answer sheet.')
+    studentId = caller.user_id
+  } else if (!['teacher', 'admin'].includes(caller.role)) {
+    throw forbidden('Not allowed.')
+  }
+  if (!truthy(studentId)) throw badRequest('student_id is required')
+  const item = await wf.getAssignment(assignmentId)
+  if (!item) throw notFound('Assignment not found.')
+  if (caller.role !== 'student' && !(await canManage(caller, assignmentId, item.teacher_id))) {
+    throw forbidden("This answer sheet belongs to a different teacher's class.")
+  }
+  const bucket = config.storage.pipelineBucket
+  if (!bucket) throw new HttpError(503, 'Answer sheets are not available on this server.')
+  const key = pipelineKey('student', { root: config.storage.pipelineRoot, assignmentId, qpId: item.qp_id, studentId: pyStr(studentId) })
+  try {
+    await storage().head(bucket, key)
+  } catch {
+    throw notFound('No uploaded answer sheet was found for this assignment.')
+  }
+  return { url: await storage().presignGet(bucket, key, SHEET_LINK_TTL), expires_in: SHEET_LINK_TTL }
+}
+
 export const operations = {
+  getSheetLink,
   getAnswersForCorrection,
   submitAnswerCorrections,
   getQuestionsForCorrection,

@@ -779,6 +779,9 @@ def list_flagged(body, caller):
                 'student_answer': r.get('student_answer'),
                 'proposed_marks': _num(r.get('marks')),
                 'max_marks': _num(r.get('max_marks')),
+                # Why it's here (same as Node): answer_rewritten_after_ocr, student_marked_blank, or low confidence.
+                'flag_reason': r.get('flag_reason'),
+                'blank': r.get('answer_blank') is True,
             })
     items.sort(key=lambda f: f['confidence'])
     return {'items': items}

@@ -130,6 +130,10 @@ export interface FlaggedItem {
   student_answer?: string
   proposed_marks: number
   max_marks: number
+  /** answer_rewritten_after_ocr | student_marked_blank | null (low confidence). */
+  flag_reason?: string | null
+  /** The student confirmed "I left this blank". */
+  blank?: boolean
 }
 
 export interface StudentAssignment extends Assignment {

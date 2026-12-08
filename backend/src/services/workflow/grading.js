@@ -62,6 +62,9 @@ export async function listFlagged(body, caller) {
         student_answer: r.student_answer ?? null,
         proposed_marks: num(r.marks),
         max_marks: num(r.max_marks),
+        // Why it's here: answer_rewritten_after_ocr, student_marked_blank (check the sheet), or low confidence.
+        flag_reason: r.flag_reason ?? null,
+        blank: r.answer_blank === true,
       })
     }
   }

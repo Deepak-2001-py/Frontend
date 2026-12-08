@@ -476,6 +476,29 @@ def test_rewritten_answer_is_flagged_for_teacher_review(table, grader, monkeypat
     assert workflow._derived_status({'details': details, 'summary': summary}) == 'queued_for_review'
 
 
+def test_confirmed_blank_gets_zero_and_goes_to_teacher_review(table, grader, monkeypatch):
+    """"I left this blank": 0 marks without a model call, and the paper goes to the review queue so the
+    teacher checks the sheet (the reader may have missed the page)."""
+    rows = _seed_corrected_rows(table)
+    target = next(r for r in rows if r.get('subpart') == 'b')
+    table.update_item(Key={'evaluation_id': target['evaluation_id']}, UpdateExpression='SET student_answer = :a, answer_blank = :b',
+                      ExpressionAttributeValues={':a': '', ':b': True})
+    fake = FakeLLM(grade=lambda p: '{"marks_awarded": 10, "reasoning": "full"}')
+    llm.set_client(fake)
+    workflow, payload = _workflow_payload(monkeypatch, ASSIGNMENT, SID)
+    grader.lambda_handler(payload, None)
+
+    stored = _rows(table)
+    details, summary = stored[:-1], stored[-1]
+    blank = next(r for r in details if r['evaluation_id'] == target['evaluation_id'])
+    assert blank['marks'] == 0 and blank['reasoning'] == grading.NO_ANSWER_REASONING
+    flagged = _flagged(workflow, details)
+    assert [r['evaluation_id'] for r in flagged] == [target['evaluation_id']]
+    assert flagged[0]['flag_reason'] == 'student_marked_blank' and flagged[0]['confidence'] == 0
+    assert workflow._derived_status({'details': details, 'summary': summary}) == 'queued_for_review'
+    assert len(fake.grade_prompts()) == len(rows) - 1  # the blank one never reached the model
+
+
 def test_correction_keeps_ocr_text_for_legacy_rows(table, monkeypatch):
     """Rows written by the legacy grader have no ocr_answer: the first correction saves the paper's text."""
     boto3.client('dynamodb', region_name='eu-north-1').create_table(

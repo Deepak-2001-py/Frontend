@@ -90,6 +90,8 @@ interface CardProps {
   edited?: boolean
   /** Answers only: confirm an empty answer as "I left this blank". */
   onConfirmBlank?: () => void
+  /** Answers only: open the student's uploaded sheet, to check a blank against the paper. */
+  onViewSheet?: () => void
 }
 
 /** Keeps two scroll areas at the same relative position (top, middle, end). */
@@ -145,6 +147,7 @@ export function EditorCard({
   stacked = false,
   edited = false,
   onConfirmBlank,
+  onViewSheet,
 }: CardProps) {
   const { write: writeRef, preview: previewRef, onWriteScroll, onPreviewScroll } = useScrollSync()
   const statusText = edited ? 'Edited · not saved' : done && draft.blank ? '✓ Left blank' : done ? `✓ ${doneLabel}` : 'Needs your review'
@@ -181,12 +184,19 @@ export function EditorCard({
           ) : (
             <>
               <span>
-                No answer was read for this question. If you wrote one, type it above. If you left it unanswered, confirm it so
-                your paper can be graded.
+                No answer was read for this question. <strong>Check your sheet first</strong>: if you wrote an answer, type it
+                above. Only if you left it unanswered, confirm it. Your teacher will also check the sheet.
               </span>
-              <button type="button" className="btn btn-secondary" disabled={draft.saving} onClick={onConfirmBlank}>
-                I left this blank
-              </button>
+              <span className="answer-blank-actions">
+                {onViewSheet && (
+                  <button type="button" className="btn btn-secondary" onClick={onViewSheet}>
+                    <i className="fas fa-file-pdf" /> View my sheet
+                  </button>
+                )}
+                <button type="button" className="btn btn-secondary" disabled={draft.saving} onClick={onConfirmBlank}>
+                  I left this blank
+                </button>
+              </span>
             </>
           )}
         </div>

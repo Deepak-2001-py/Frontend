@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import AlertStack from '../../components/AlertStack'
 import GradingReadinessPanel from '../../components/GradingReadinessPanel'
+import { openAnswerSheet } from '../../lib/correction'
 import WorkflowPage from '../../components/WorkflowPage'
 import { Card, EmptyState, GradeDistribution, LoadError, Notice, PageHeader, Pill, ProgressBar, Spinner, StatTile, StatusPill, StepProgress } from '../../components/ui'
 import { useAlerts } from '../../hooks/useAlerts'
@@ -26,6 +27,15 @@ export default function GradingRun() {
   const { alerts, show, dismiss } = useAlerts(6000)
   const assignment = useAsync((force) => getAssignment(id, force), [id])
   const run = useAsync((force) => getGradingRun(id, force), [id])
+
+  /** The student's uploaded answer sheet (a private link that expires in a few minutes). */
+  async function viewSheet(studentId: string) {
+    try {
+      await openAnswerSheet(id, studentId)
+    } catch (err) {
+      show(`Couldn't open the answer sheet: ${(err as Error).message}`, 'danger')
+    }
+  }
   const flagged = useAsync((force) => listFlagged(id, force), [id])
   const [resolved, setResolved] = useState<Set<string>>(new Set())
   const [publishing, setPublishing] = useState(false)
@@ -194,8 +204,20 @@ export default function GradingRun() {
                         {f.student_name ?? f.student_id} · Q{f.question_number}
                         {f.subpart ?? ''}
                       </span>
-                      <Pill tone="warning">Confidence {Math.round(f.confidence * 100)}%</Pill>
+                      {f.flag_reason === 'student_marked_blank' ? (
+                        <Pill tone="warning">Student marked this blank</Pill>
+                      ) : f.flag_reason === 'answer_rewritten_after_ocr' ? (
+                        <Pill tone="warning">Answer rewritten after reading</Pill>
+                      ) : (
+                        <Pill tone="warning">Confidence {Math.round(f.confidence * 100)}%</Pill>
+                      )}
                     </div>
+                    {f.flag_reason === 'student_marked_blank' && (
+                      <p className="ga-muted" style={{ margin: '6px 0 0' }}>
+                        No answer was read and the student confirmed it was blank. Check the sheet: if they did answer (for
+                        example on a page that wasn't read), open the paper and enter the marks.
+                      </p>
+                    )}
                     <div className="ga-grid-2" style={{ marginTop: 8 }}>
                       {f.reference_answer && (
                         <div>
@@ -215,8 +237,11 @@ export default function GradingRun() {
                     </div>
                   </div>
                   <div className="ga-row">
+                    <button type="button" className="ga-btn ga-btn-secondary ga-btn-sm" onClick={() => void viewSheet(f.student_id)}>
+                      View sheet
+                    </button>
                     <button type="button" className="ga-btn ga-btn-accent ga-btn-sm" onClick={() => accept(f)}>
-                      Accept
+                      {f.flag_reason === 'student_marked_blank' ? 'Keep 0' : 'Accept'}
                     </button>
                     <button
                       type="button"

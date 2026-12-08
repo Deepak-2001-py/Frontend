@@ -440,3 +440,5 @@ div.question-text { white-space: pre-wrap; }
 }
 .answer-blank-box.confirmed { border-style: solid; border-color: var(--border-subtle); background: var(--surface-page); color: var(--text-muted); }
 .answer-blank-box .btn { flex: 0 0 auto; padding: 6px 12px; font-size: var(--text-xs); }
+.answer-blank-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.correction-toolbar .btn { display: inline-flex; align-items: center; gap: 6px; }

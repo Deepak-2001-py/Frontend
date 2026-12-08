@@ -5,6 +5,7 @@ import WorkflowPage from '../../components/WorkflowPage'
 import { Card, EmptyState, LoadError, PageHeader, Pill, Spinner, StatTile, StatusPill } from '../../components/ui'
 import { useAlerts } from '../../hooks/useAlerts'
 import { useAsync } from '../../hooks/useAsync'
+import { openAnswerSheet } from '../../lib/correction'
 import { reached } from '../../lib/status'
 import { getAssignment, listSubmissions, remindStudent, type Submission } from '../../lib/workflow'
 
@@ -114,12 +115,23 @@ export default function Submissions() {
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           {isSubmitted(s) ? (
-                            <Link
-                              className="ga-btn ga-btn-secondary ga-btn-sm"
-                              to={`/teacher/student-details?${new URLSearchParams({ student_id: s.student_id, assignment_id: id, qp_id: a?.qp_id ?? '' })}`}
-                            >
-                              View
-                            </Link>
+                            <span style={{ display: 'inline-flex', gap: 6 }}>
+                              <button
+                                type="button"
+                                className="ga-btn ga-btn-ghost ga-btn-sm"
+                                onClick={() =>
+                                  void openAnswerSheet(id, s.student_id).catch((err: Error) => show(`Couldn't open the sheet: ${err.message}`, 'danger'))
+                                }
+                              >
+                                Sheet
+                              </button>
+                              <Link
+                                className="ga-btn ga-btn-secondary ga-btn-sm"
+                                to={`/teacher/student-details?${new URLSearchParams({ student_id: s.student_id, assignment_id: id, qp_id: a?.qp_id ?? '' })}`}
+                              >
+                                View
+                              </Link>
+                            </span>
                           ) : (
                             <button
                               type="button"
