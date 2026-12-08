@@ -191,6 +191,17 @@ describe('grading a pilot assignment', () => {
     assert.deepEqual([status, body.error], [409, 'Set a due date first. Grading opens the day after it.'])
   })
 
+  test('flagged answers show the pilot student’s name; a fully graded pilot says so', async () => {
+    const { aId, qp, sid } = await readSheet()
+    await table(config.tables.grading).put({ evaluation_id: `${sid}-1`, assignment_id: aId, qp_id: qp, student_id: sid, question_number: '1', status: 'corrected', student_answer: 'x', marks: 1, confidence: 0.5, max_marks: 4 })
+    await table(config.tables.grading).put({ evaluation_id: `${sid}-2`, assignment_id: aId, qp_id: qp, student_id: sid, question_number: '2', status: 'corrected', student_answer: 'y', marks: 6, confidence: 0.99, max_marks: 6 })
+    await table(config.tables.grading).put({ evaluation_id: `${sid}-summary`, assignment_id: aId, qp_id: qp, student_id: sid, type: 'summary', total_marks: 7 })
+    const [, flagged] = await wf(T1, 'listFlagged', { assignment_id: aId })
+    assert.equal(flagged.items[0].student_name, 'Student 1')
+    const [, ready] = await wf(T1, 'getGradingReadiness', { assignment_id: aId })
+    assert.match(ready.blocked_reason, /Every read sheet is graded/)
+  })
+
   test('nothing read yet: refused, nothing changes', async () => {
     const { assignment_id: aId } = await pilotAssignment()
     await table(config.tables.assignments).update({ Key: { assignment_id: aId }, UpdateExpression: 'SET qp_status = :q', ExpressionAttributeValues: { ':q': 'rubric_reviewed' } })

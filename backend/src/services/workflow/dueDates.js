@@ -62,7 +62,11 @@ export async function readiness(item) {
 export function gradingGate(item, counts, today = schoolToday()) {
   // Pilot (features.pilot on, a pilot assignment): no due date, and a sheet that has been read is ready.
   if (pilotActive(item)) {
-    if (counts.ready + counts.waiting === 0) throw conflict('No answer sheets have been read yet. Upload a sheet and wait for it to be read. Nothing was started.')
+    if (counts.ready + counts.waiting === 0) {
+      throw conflict(counts.graded > 0
+        ? 'Every read sheet is graded. Upload more sheets to grade them. Nothing was started.'
+        : 'No answer sheets have been read yet. Upload a sheet and wait for it to be read. Nothing was started.')
+    }
     return
   }
   const due = dueState(item, today)

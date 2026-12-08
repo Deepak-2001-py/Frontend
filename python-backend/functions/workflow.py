@@ -765,6 +765,12 @@ def list_flagged(body, caller):
     item = _load_assignment(assignment_id, caller)
     users = _users_by_id()
     rubric = {(str(r['question_number']), r.get('subpart') or ''): r for r in item.get('rubric') or []}
+    # Pilot students have no account: their name is the label given when the sheet was added (same as Node).
+    labels = {}
+    if item.get('pilot') is True:
+        labels = {sub['student_id']: sub.get('student_label') for sub in _query_all(
+            submissions_table, KeyConditionExpression=Key('assignment_id').eq(assignment_id))
+            if sub.get('pilot_student') is True and sub.get('student_label')}
     items = []
     for student_id, entry in _grading_rows(item).items():
         if entry['summary'] is None:
@@ -776,7 +782,7 @@ def list_flagged(body, caller):
             items.append({
                 'evaluation_id': r['evaluation_id'],
                 'student_id': student_id,
-                'student_name': (users.get(student_id) or {}).get('name'),
+                'student_name': (users.get(student_id) or {}).get('name') or labels.get(student_id),
                 'question_number': r.get('question_number'),
                 'subpart': r.get('subpart'),
                 'confidence': _num(r.get('confidence')),
@@ -1477,6 +1483,8 @@ def _pilot_active(item):
 def _grading_gate(item, counts, today=None):
     if _pilot_active(item):  # no due date; a sheet that has been read is ready (backend/PILOT_PLAN.md)
         if counts['ready'] + counts['waiting'] == 0:
+            if counts.get('graded'):
+                raise ApiError(409, 'Every read sheet is graded. Upload more sheets to grade them. Nothing was started.')
             raise ApiError(409, 'No answer sheets have been read yet. Upload a sheet and wait for it to be read. '
                                 'Nothing was started.')
         return

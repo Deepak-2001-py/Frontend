@@ -40,12 +40,19 @@ export async function listSubmissions(body, caller) {
 
 const rubricKey = (questionNumber, subpart) => JSON.stringify([pyStr(questionNumber), subpart || ''])
 
+async function pilotLabels(assignmentId) {
+  const subs = await wf.submissionsForAssignment(assignmentId)
+  return new Map(subs.filter((s) => s.pilot_student === true && s.student_label).map((s) => [s.student_id, s.student_label]))
+}
+
 export async function listFlagged(body, caller) {
   requireRole(caller, 'teacher', 'admin')
   const [assignmentId] = required(body, 'assignment_id')
   const item = await loadAssignment(assignmentId, caller)
   const users = await usersById()
   const rubric = new Map((Array.isArray(item.rubric) ? item.rubric : []).map((r) => [rubricKey(r.question_number, r.subpart), r]))
+  // Pilot students have no account: their name is the label given when the sheet was added.
+  const labels = item.pilot === true ? await pilotLabels(assignmentId) : new Map()
   const items = []
   for (const [studentId, entry] of await gradingRows(item)) {
     if (entry.summary === null) continue
@@ -54,7 +61,7 @@ export async function listFlagged(body, caller) {
       items.push({
         evaluation_id: r.evaluation_id,
         student_id: studentId,
-        student_name: users.get(studentId)?.name ?? null,
+        student_name: users.get(studentId)?.name ?? labels.get(studentId) ?? null,
         question_number: r.question_number ?? null,
         subpart: r.subpart ?? null,
         confidence: num(r.confidence),
